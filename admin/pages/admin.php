@@ -266,7 +266,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     if (! empty($_POST['recalculate'])) {
                         $from = EventTable::getList(['select' => ['EVENT_DATE'], 'order' => ['EVENT_DATE' => 'ASC'], 'limit' => 1])->fetch();
                         $fromDate = acsm_normalize_date((string) ($from['EVENT_DATE'] ?? date('Y-m-d')));
-                        (new Calculator)->recalculateRange($fromDate, date('Y-m-d'));
+                        try {
+                            (new Calculator)->recalculateRange($fromDate, date('Y-m-d'));
+                        } catch (\Throwable $recalcError) {
+                            $_SESSION['ACSM_RECALC_ERROR'] = $recalcError->getMessage();
+                        }
                     }
 
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=settings&ok=settings&lang='.LANGUAGE_ID);
@@ -362,7 +366,17 @@ $employeeIds = null;
                     }
 
                     if ($employeeIds) {
-                        (new Calculator)->recalculateRange($validFrom, $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')), $employeeIds);
+                        try {
+                            (new Calculator)->recalculateRange(
+                                $validFrom,
+                                $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')),
+                                array_map('intval', $employeeIds)
+                            );
+                        } catch (\Throwable $recalcError) {
+                            // Schedule is saved; a recalculation problem must never
+                            // break the page or look like data loss.
+                            $_SESSION['ACSM_RECALC_ERROR'] = $recalcError->getMessage();
+                        }
                     }
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=schedules&ok=schedule&lang='.LANGUAGE_ID);
                     break;
@@ -374,7 +388,11 @@ $employeeIds = null;
 
                 case 'recalculate':
                     $from = EventTable::getList(['select' => ['EVENT_DATE'], 'order' => ['EVENT_DATE' => 'ASC'], 'limit' => 1])->fetch();
-                    (new Calculator)->recalculateRange(acsm_normalize_date((string) ($from['EVENT_DATE'] ?? date('Y-m-d'))), date('Y-m-d'));
+                    try {
+                        (new Calculator)->recalculateRange(acsm_normalize_date((string) ($from['EVENT_DATE'] ?? date('Y-m-d'))), date('Y-m-d'));
+                    } catch (\Throwable $recalcError) {
+                        $messages[] = 'Recalculare parțială: '.$recalcError->getMessage();
+                    }
                     LocalRedirect($APPLICATION->GetCurPage().'?tab='.$tab.'&ok=recalculated&lang='.LANGUAGE_ID);
                     break;
             }
@@ -773,6 +791,10 @@ if ($notice !== '') {
     </div>
 
 <?php elseif ($tab === 'schedules'): ?>
+    <?php if (! empty($_SESSION['ACSM_RECALC_ERROR'])): ?>
+        <?php $recalcError = (string) $_SESSION['ACSM_RECALC_ERROR']; unset($_SESSION['ACSM_RECALC_ERROR']); ?>
+        <div class="acsm-alert warn">Orarul a fost salvat, dar recalcularea a raportat: <?= acsm_h($recalcError) ?></div>
+    <?php endif; ?>
     <?php
     $employees = EmployeeTable::getList(['order' => ['CARD_HOLDER_NAME' => 'ASC']])->fetchAll();
     $bitrixDepartments = acsm_bitrix_departments();

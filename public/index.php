@@ -164,7 +164,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     $quoted = array_map(static fn ($value) => $value === null ? 'NULL' : "'".$value."'", $values);
                     $conn->queryExecute('INSERT INTO b_bitrix_timeclock_schedule ('.implode(', ', $columns).') VALUES ('.implode(', ', $quoted).')');
 
-(new Calculator)->recalculateRange($validFrom, $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')), [$employeeId]);
+                    try {
+                        (new Calculator)->recalculateRange($validFrom, $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')), [(int) $employeeId]);
+                    } catch (Throwable $recalcError) {
+                        $errors[] = 'Orarul a fost salvat, dar recalcularea a raportat: '.$recalcError->getMessage();
+                    }
+
                     $messages[] = 'Orarul a fost salvat.';
                     break;
             }

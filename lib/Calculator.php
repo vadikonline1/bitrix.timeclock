@@ -17,12 +17,15 @@ class Calculator
 
     public function recalculateRange(?string $from, ?string $to, ?array $employeeIds = null): int
     {
-        if (! $from || ! $to) {
+        $from = $from !== null ? trim($from) : '';
+        $to = $to !== null ? trim($to) : '';
+
+        if ($from === '' || $to === '') {
             return 0;
         }
 
-        $from = $this->normalizeDate((string) $from);
-        $to = $this->normalizeDate((string) $to);
+        $from = $this->normalizeDate($from);
+        $to = $this->normalizeDate($to);
 
         if ($from === '' || $to === '') {
             return 0;
@@ -81,15 +84,25 @@ class Calculator
             }
         }
 
-        $events = EventTable::getList([
-            'select' => ['EMPLOYEE_ID', 'EVENT_DATE', 'EVENT_TIME', 'DIRECTION', 'DOOR'],
-            'filter' => [
-                '@EMPLOYEE_ID' => $employeeIds,
-                '>=EVENT_DATE' => $fromDate->format('Y-m-d'),
-                '<=EVENT_DATE' => $toDate->format('Y-m-d'),
-            ],
-            'order' => ['EVENT_TIME' => 'ASC'],
-        ])->fetchAll();
+        $fromBound = $fromDate->format('Y-m-d');
+        $toBound = $toDate->format('Y-m-d');
+
+        // Read rows through plain SQL so the string DATE column can never be
+        // compared numerically or fail to parse.
+        $eventRes = \Bitrix\Main\Application::getConnection()->query(
+            'SELECT EMPLOYEE_ID, EVENT_DATE, EVENT_TIME, DIRECTION, DOOR FROM b_bitrix_timeclock_event'
+            .' WHERE EMPLOYEE_ID IN ('.implode(',', array_map('intval', $employeeIds)).')'
+            .' ORDER BY EVENT_TIME ASC'
+        );
+
+        $events = [];
+        while ($eventRow = $eventRes->fetch()) {
+            $eventRow['EVENT_DATE'] = $this->normalizeDate((string) $eventRow['EVENT_DATE']);
+            if ($eventRow['EVENT_DATE'] < $fromBound || $eventRow['EVENT_DATE'] > $toBound) {
+                continue;
+            }
+            $events[] = $eventRow;
+        }
 
         $entryDoorIds = Settings::entryDoorIds();
         $exitDoorIds = Settings::exitDoorIds();
@@ -132,21 +145,16 @@ class Calculator
             $remoteMap[$remote['EMPLOYEE_ID'].'|'.$this->normalizeDate((string) $remote['REMOTE_DATE'])][] = $remote;
         }
 
-        // Delete existing sessions (ORM delete does not support joins here).
-        $connection = \Bitrix\Main\Application::getConnection();
-        $connection->queryExecute(sprintf(
-            'DELETE FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID IN (%s) AND SESSION_DATE BETWEEN \'%s\' AND \'%s\'',
-            implode(',', $employeeIds),
-            $fromDate->format('Y-m-d'),
-            $toDate->format('Y-m-d')
-        ));
-
-        $rows = [];
         $autoExitEnabled = Settings::autoExitEnabled();
         $autoExitSetting = Settings::autoExitTime();
         $today = date('Y-m-d');
         $now = date('H:i');
         $vacations = VacationService::all();
+        $connection = \Bitrix\Main\Application::getConnection();
+
+        // Build all rows first so a failure never leaves the period without data.
+        $rows = [];
+        $signatures = [];
 
         foreach ($employees as $employee) {
             for ($date = $fromDate; $date <= $toDate; $date = $date->modify('+1 day')) {
@@ -187,7 +195,7 @@ class Calculator
 
                 $result = $this->engine->calculate($dayEvents, $schedule, $isWorkday, $remote['TYPE'] ?? null, $autoExit);
 
-                $rows[] = [
+                $row = [
                     'EMPLOYEE_ID' => (int) $employee['ID'],
                     'SESSION_DATE' => $dateString,
                     'FIRST_IN' => $result['first_in'],
@@ -199,15 +207,129 @@ class Calculator
                     'EVENTS_COUNT' => count($dayEvents),
                     'REMOTE_ENTRY_ID' => $remote ? (int) $remote['ID'] : null,
                 ];
+
+                $signatures[$key] = $this->rowSignature($row);
+                $rows[] = $row;
             }
         }
 
-        foreach (array_chunk($rows, 500) as $chunk) {
-            $this->dbInsertMany('b_bitrix_timeclock_session', $chunk);
+        $existing = $this->loadExistingSignatures($employeeIds, $fromDate->format('Y-m-d'), $toDate->format('Y-m-d'));
+
+        if ($rows === [] && $existing === []) {
+            return 0;
         }
 
-        return count($rows);
+        // Only rewrite rows that actually changed; never wipe the period.
+        $changed = [];
+        if ($existing === []) {
+            $changed = $rows;
+        } else {
+            foreach ($rows as $row) {
+                $key = $row['EMPLOYEE_ID'].'|'.$row['SESSION_DATE'];
+                if (($existing[$key] ?? null) !== $signatures[$key]) {
+                    $changed[] = $row;
+                }
+            }
+        }
+
+        if ($changed !== []) {
+            $connection->startTransaction();
+            try {
+                foreach (array_chunk($changed, 200) as $chunk) {
+                    $this->dbInsertMany('b_bitrix_timeclock_session', $chunk);
+                }
+                $connection->commitTransaction();
+            } catch (\Throwable $e) {
+                $connection->rollbackTransaction();
+                throw $e;
+            }
+        }
+
+        // Remove only stale sessions, after the new rows are safely written.
+        if ($existing !== []) {
+            foreach (array_keys($existing) as $key) {
+                if (isset($signatures[$key])) {
+                    continue;
+                }
+                [$employeeId, $sessionDate] = explode('|', (string) $key, 2);
+                $connection->queryExecute(sprintf(
+                    "DELETE FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID = %d AND SESSION_DATE = '%s'",
+                    (int) $employeeId,
+                    $connection->getSqlHelper()->forSql($sessionDate)
+                ));
+            }
+        }
+
+        return count($changed);
     }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function loadRemotes(array $employeeIds, string $from, string $to): array
+    {
+        $connection = \Bitrix\Main\Application::getConnection();
+        $helper = $connection->getSqlHelper();
+        $res = $connection->query(
+            "SELECT ID, EMPLOYEE_ID, REMOTE_DATE, TYPE, STATUS FROM b_bitrix_timeclock_remote"
+            ." WHERE EMPLOYEE_ID IN (".implode(',', array_map('intval', $employeeIds)).')'
+            ." AND REMOTE_DATE >= '".$helper->forSql($from)."'"
+            ." AND REMOTE_DATE <= '".$helper->forSql($to)." 23:59:59'"
+            ." AND STATUS <> 'rejected' ORDER BY ID ASC"
+        );
+
+        $map = [];
+        while ($remote = $res->fetch()) {
+            $map[(int) $remote['EMPLOYEE_ID'].'|'.$this->normalizeDate((string) $remote['REMOTE_DATE'])][] = $remote;
+        }
+
+        return $map;
+    }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     * @return array<string, string>
+     */
+    private function loadExistingSignatures(array $employeeIds, string $from, string $to): array
+    {
+        $connection = \Bitrix\Main\Application::getConnection();
+        $helper = $connection->getSqlHelper();
+        $res = $connection->query(
+            "SELECT EMPLOYEE_ID, SESSION_DATE, FIRST_IN, LAST_OUT, WORKED_MINUTES, EXPECTED_MINUTES,"
+            ." DELTA_MINUTES, STATUS, EVENTS_COUNT, REMOTE_ENTRY_ID"
+            ." FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID IN (".implode(',', array_map('intval', $employeeIds)).')'
+            ." AND SESSION_DATE >= '".$helper->forSql($from)."'"
+            ." AND SESSION_DATE <= '".$helper->forSql($to)." 23:59:59'"
+        );
+
+        $signatures = [];
+        while ($row = $res->fetch()) {
+            $signatures[(int) $row['EMPLOYEE_ID'].'|'.$this->normalizeDate((string) $row['SESSION_DATE'])] =
+                $this->rowSignature($row);
+        }
+
+        return $signatures;
+    }
+
+    private function rowSignature(array $row): string
+    {
+        $normalize = static function ($value): string {
+            return $value === null ? '' : trim((string) $value);
+        };
+
+        return implode('|', [
+            $normalize($row['FIRST_IN'] ?? null),
+            $normalize($row['LAST_OUT'] ?? null),
+            (int) ($row['WORKED_MINUTES'] ?? 0),
+            (int) ($row['EXPECTED_MINUTES'] ?? 0),
+            (int) ($row['DELTA_MINUTES'] ?? 0),
+            $normalize($row['STATUS'] ?? null),
+            (int) ($row['EVENTS_COUNT'] ?? 0),
+            (int) ($row['REMOTE_ENTRY_ID'] ?? 0),
+        ]);
+    }
+
 
     private function normalizeDate(string $value): string
     {

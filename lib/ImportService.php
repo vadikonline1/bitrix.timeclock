@@ -172,8 +172,27 @@ class ImportService
             $this->dbInsertMany('b_bitrix_timeclock_event', $chunk);
         }
 
-        $actualInserted = (int) EventTable::getCount(['=IMPORT_BATCH_ID' => $batchId]);
         $errors = $parsed['errors'];
+
+        $actualInserted = (int) \Bitrix\Main\Application::getConnection()->queryScalar(
+            'SELECT COUNT(*) FROM b_bitrix_timeclock_event WHERE IMPORT_BATCH_ID = '.(int) $batchId
+        );
+
+        if ($actualInserted === 0 && $rows !== []) {
+            // Retry without the ID column so the batch id can never sink the whole import.
+            $retryRows = array_map(static function (array $row): array {
+                unset($row['IMPORT_BATCH_ID']);
+                return $row;
+            }, $rows);
+
+            foreach (array_chunk($retryRows, 500) as $chunk) {
+                $this->dbInsertMany('b_bitrix_timeclock_event', $chunk);
+            }
+
+            $actualInserted = (int) \Bitrix\Main\Application::getConnection()->queryScalar(
+                'SELECT COUNT(*) FROM b_bitrix_timeclock_event WHERE IMPORT_BATCH_ID = '.(int) $batchId
+            );
+        }
 
         if ($actualInserted === 0 && $rows !== []) {
             $errors[] = 'Evenimentele au fost parsate, dar nu au putut fi salvate în baza de date.';
