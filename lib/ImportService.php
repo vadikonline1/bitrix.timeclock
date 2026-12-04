@@ -57,7 +57,14 @@ class ImportService
             throw $exception;
         }
 
-        $events = $parsed['events'];
+        $events = [];
+        foreach ($parsed['events'] as $parsedEvent) {
+            $parsedEvent['date'] = VacationService::normalizeDate((string) $parsedEvent['date']);
+            if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $parsedEvent['date'])) {
+                continue;
+            }
+            $events[] = $parsedEvent;
+        }
 
         if ($parsed['errors'] !== []) {
             $this->dbUpdate('b_bitrix_timeclock_batch', [
@@ -130,16 +137,20 @@ class ImportService
             );
         }
 
+        // Compare against existing rows by hand: EVENT_DATE is a string column,
+        // so a 'Between' filter must never decide what "already exists" means.
         $existing = [];
-        foreach (EventTable::getList([
-            'select' => ['EMPLOYEE_ID', 'EVENT_DATE', 'EVENT_TIME', 'DOOR', 'DIRECTION'],
-            'filter' => [
-                '@EMPLOYEE_ID' => $employeeIds,
-                '>=EVENT_DATE' => $periodFrom,
-                '<=EVENT_DATE' => $periodTo,
-            ],
-        ])->fetchAll() as $row) {
-            $existing[$this->eventKey($row)] = true;
+        $existingRes = \Bitrix\Main\Application::getConnection()->query(
+            'SELECT EMPLOYEE_ID, EVENT_DATE, EVENT_TIME, DOOR, DIRECTION FROM b_bitrix_timeclock_event'
+            .' WHERE EMPLOYEE_ID IN ('.implode(',', array_map('intval', $employeeIds)).')'
+        );
+        while ($existingRow = $existingRes->fetch()) {
+            $eventDate = VacationService::normalizeDate((string) $existingRow['EVENT_DATE']);
+            if ($eventDate < $periodFrom || $eventDate > $periodTo) {
+                continue;
+            }
+            $existingRow['EVENT_DATE'] = $eventDate;
+            $existing[$this->eventKey($existingRow)] = true;
         }
 
         $rows = [];
@@ -405,7 +416,13 @@ class ImportService
             $values[] = '('.implode(', ', $line).')';
         }
 
-        $DB->Query('INSERT INTO '.$table.' ('.implode(', ', $columns).') VALUES '.implode(', ', $values).' ON DUPLICATE KEY UPDATE IMPORT_BATCH_ID = VALUES(IMPORT_BATCH_ID), SOURCE = VALUES(SOURCE)');
+        $sql = 'INSERT INTO '.$table.' ('.implode(', ', $columns).') VALUES '.implode(', ', $values);
+
+        if ($table === 'b_bitrix_timeclock_event') {
+            $sql .= ' ON DUPLICATE KEY UPDATE IMPORT_BATCH_ID = VALUES(IMPORT_BATCH_ID), SOURCE = VALUES(SOURCE)';
+        }
+
+        $DB->Query($sql);
     }
 
     private function resolveDepartmentId(string $name): ?int

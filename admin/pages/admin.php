@@ -324,6 +324,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         throw new \RuntimeException('Alegeți un angajat sau un departament.');
                     }
 
+                    // Orar individual is deliberately single-employee: never touch other people's data.
+                    if ($employeeId) {
+                        $departmentId = 0;
+                    }
+
                     $workDays = array_values(array_filter(array_map('intval', (array) ($_POST['work_days'] ?? [])), static fn (int $day) => $day >= 1 && $day <= 7));
                     if ($workDays === []) {
                         $workDays = [1, 2, 3, 4, 5];
@@ -357,7 +362,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
 
 $employeeIds = null;
                     if ($employeeId) {
-                        $employeeIds = [$employeeId];
+                        $employeeIds = [(int) $employeeId];
                     } elseif ($departmentId) {
                         $employeeIds = array_map('intval', array_column(EmployeeTable::getList([
                             'select' => ['ID'],
@@ -388,6 +393,10 @@ $employeeIds = null;
 
                 case 'recalculate':
                     $from = EventTable::getList(['select' => ['EVENT_DATE'], 'order' => ['EVENT_DATE' => 'ASC'], 'limit' => 1])->fetch();
+                    if (empty($from['EVENT_DATE'])) {
+                        $messages[] = 'Nu există evenimente importate — nu se poate recalcula pontajul.';
+                        LocalRedirect($APPLICATION->GetCurPage().'?tab=dashboard&lang='.LANGUAGE_ID);
+                    }
                     try {
                         (new Calculator)->recalculateRange(acsm_normalize_date((string) ($from['EVENT_DATE'] ?? date('Y-m-d'))), date('Y-m-d'));
                     } catch (\Throwable $recalcError) {
@@ -833,6 +842,7 @@ if ($notice !== '') {
                 <div class="field"><label>Minute necesare</label><input type="number" name="required_minutes" value="<?= Settings::requiredMinutes() ?>" min="60" max="1440" required></div>
                 <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
                 <div class="field"><label>Valabil de la</label><input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></div>
+                <div class="field" style="flex:1 1 100%;"><?php if ($employeeId > 0): ?><div class="acsm-notice" style="border-color:#cfe6cf;background:#f4faf4;margin:0;">Se aplică <b>doar angajatului selectat</b> — pontajul celorlalți angajați nu este modificat.</div><?php else: ?><div class="acsm-notice warn" style="margin:0;">Fără angajat selectat se aplică pe <b>tot departamentul</b> și recalculează pe toți cei din el.</div><?php endif; ?></div>
                 <div class="field"><label>Valabil până la</label><input type="date" name="valid_to"></div>
             </div>
             <div class="acsm-days" style="margin-bottom:10px;">
