@@ -1,0 +1,56 @@
+.acsm-wrap { max-width: 1180px; }
+.acsm-tabs { display:flex; gap:3px; flex-wrap:wrap; margin:0 0 16px; border-bottom:1px solid #dce0e5; }
+.acsm-tabs a { display:inline-block; padding:7px 12px; border:1px solid transparent; border-bottom:0; border-radius:5px 5px 0 0; color:#4a5568; text-decoration:none; font-size:13px; font-weight:600; }
+.acsm-tabs a:hover { background:#f3f5f8; text-decoration:none; }
+.acsm-tabs a.active { background:#fff; border-color:#dce0e5; color:#1f5eff; margin-bottom:-1px; }
+.acsm-card { background:#fff; border:1px solid #e3e8ef; border-radius:8px; padding:16px 18px; margin-bottom:16px; }
+.acsm-card h2 { margin:0 0 10px; font-size:15px; }
+.acsm-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.acsm-grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.acsm-grid-4 { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.acsm-stat { background:#fff; border:1px solid #e3e8ef; border-radius:8px; padding:12px 14px; }
+.acsm-stat .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#718096; font-weight:700; }
+.acsm-stat .val { font-size:22px; font-weight:700; margin-top:2px; }
+.acsm-stat.good .val { color:#12805c; } .acsm-stat.bad .val { color:#c53030; }
+.acsm-table { width:100%; border-collapse:collapse; font-size:13px; }
+.acsm-table th, .acsm-table td { border-bottom:1px solid #edf0f4; padding:7px 8px; text-align:left; vertical-align:top; }
+.acsm-table th { font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:#718096; background:#fafbfd; }
+.acsm-table tr:last-child td { border-bottom:0; }
+.acsm-table td.num, .acsm-table th.num { text-align:right; }
+.acsm-badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700; background:#eef1f5; color:#4a5568; }
+.acsm-badge.green{background:#e6f6ef;color:#12805c}.acsm-badge.amber{background:#fdf3dd;color:#b7791f}
+.acsm-badge.red{background:#fdeaea;color:#c53030}.acsm-badge.blue{background:#e8f1fb;color:#2b6cb0}
+.acsm-badge.violet{background:#f0eafb;color:#6b46c1}.acsm-badge.teal{background:#e4f4f4;color:#2c7a7b}
+.acsm-badge.gray{background:#eef1f5;color:#718096}.acsm-badge.orange{background:#fdece3;color:#c05621}
+.acsm-btn { display:inline-block; padding:6px 12px; border-radius:5px; border:1px solid #cfd7e3; background:#fff; color:#273244; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
+.acsm-btn:hover{background:#f4f6fa;text-decoration:none}
+.acsm-btn.primary{background:#1f5eff;border-color:#1f5eff;color:#fff}.acsm-btn.primary:hover{background:#1746c2}
+.acsm-btn.danger{background:#fff0f0;border-color:#f3c9c9;color:#c53030}
+.acsm-btn.success{background:#e9f7f1;border-color:#bfe6d8;color:#12805c}
+.acsm-btn.sm{padding:4px 9px;font-size:12px}
+.acsm-form label { display:block; font-size:12px; font-weight:700; color:#4a5568; margin-bottom:3px; }
+.acsm-form input[type=text], .acsm-form input[type=date], .acsm-form input[type=time], .acsm-form input[type=number], .acsm-form input[type=password], .acsm-form select, .acsm-form textarea {
+    width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #cfd7e3; border-radius:5px; font:inherit; font-size:13px; background:#fff;
+}
+.acsm-form .row { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; }
+.acsm-form .field { margin-bottom:10px; min-width:150px; flex:1; }
+.acsm-days label { display:inline-flex; align-items:center; gap:4px; margin-right:8px; font-weight:400; font-size:13px; }
+.acsm-muted { color:#718096; font-size:12px; }
+.acsm-empty { padding:18px; text-align:center; color:#718096; font-size:13px; }
+.acsm-match { border:1px solid #e3e8ef; border-radius:7px; padding:10px 12px; margin-bottom:10px; }
+.acsm-suggestions { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; }
+.acsm-suggestion { border:1px solid #d8e0ec; background:#f7f9fd; border-radius:5px; padding:3px 7px; font-size:12px; cursor:pointer; }
+.acsm-score { color:#12805c; font-weight:700; }
+.acsm-notice { background:#f7f9fd; border:1px solid #dbe4f1; border-radius:6px; padding:10px 12px; font-size:12px; color:#334155; margin:10px 0; }
+.acsm-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+.acsm-calendar .dow { text-align:center; font-size:10px; text-transform:uppercase; color:#718096; font-weight:700; padding:3px 0; }
+.acsm-day { border:1px solid #e6eaf0; border-radius:6px; min-height:78px; padding:5px 6px; font-size:11.5px; background:#fff; position:relative; }
+.acsm-day.out{background:#f8f9fb;opacity:.55}
+.acsm-day .dn{font-weight:700;font-size:11.5px}
+.acsm-day .tm{margin-top:3px;font-variant-numeric:tabular-nums}
+.acsm-day .tot{color:#718096;font-size:10.5px}
+.acsm-day .bar{position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:6px 0 0 6px}
+.acsm-day details{margin-top:2px}.acsm-day summary{cursor:pointer;color:#1f5eff;font-size:10px;list-style:none}
+.acsm-day .ev{margin:3px 0 0;padding:0;list-style:none}.acsm-day .ev li{font-size:10px;border-top:1px dashed #eef0f4;padding:1px 0}
+@media(max-width:900px){.acsm-grid,.acsm-grid-3,.acsm-grid-4{grid-template-columns:1fr 1fr}}
+.acsm-badge.pink{background:#fde8f3;color:#b83280}

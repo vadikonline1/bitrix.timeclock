@@ -1,0 +1,88 @@
+.tcp { font-family: "Segoe UI", Roboto, Arial, sans-serif; color:#1c2430; font-size:14px; max-width:1180px; margin:0 auto; }
+.tcp * { box-sizing:border-box; }
+.tcp-head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+.tcp-head h1 { margin:0 0 2px; font-size:24px; letter-spacing:-.3px; }
+.tcp-head p { margin:0; color:#718096; font-size:13px; }
+.tcp-tabs { display:flex; gap:4px; background:#fff; border:1px solid #e3e8ef; border-radius:10px; padding:4px; }
+.tcp-tabs a { padding:7px 13px; border-radius:7px; color:#475569; font-weight:600; font-size:13px; text-decoration:none; }
+.tcp-tabs a:hover { background:#f1f4f9; text-decoration:none; }
+.tcp-tabs a.active { background:#1f5eff; color:#fff; }
+.tcp-alert { border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:13px; }
+.tcp-alert.ok { background:#e9f7f1; border:1px solid #bfe6d8; color:#14614a; }
+.tcp-alert.err { background:#fff1f1; border:1px solid #f3c9c9; color:#9b2c2c; }
+.tcp-card { background:#fff; border:1px solid #e3e8ef; border-radius:12px; box-shadow:0 1px 2px rgba(16,24,40,.05); padding:18px; margin-bottom:16px; }
+.tcp-card h2 { margin:0 0 10px; font-size:16px; }
+.tcp-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+.tcp-monthnav { display:flex; align-items:center; gap:8px; }
+.tcp-monthnav span { font-weight:700; min-width:120px; text-align:center; }
+.tcp-actions { display:flex; gap:7px; flex-wrap:wrap; }
+.tcp-btn { display:inline-block; padding:6px 12px; border:1px solid #cfd7e3; border-radius:7px; background:#fff; color:#273244; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; font-family:inherit; }
+.tcp-btn:hover { background:#f4f6fa; text-decoration:none; }
+.tcp-btn.primary { background:#1f5eff; border-color:#1f5eff; color:#fff; }
+.tcp-btn.primary:hover { background:#1746c2; }
+.tcp-btn.danger { background:#fff0f0; border-color:#f3c9c9; color:#c53030; }
+.tcp-btn.success { background:#e9f7f1; border-color:#bfe6d8; color:#12805c; }
+.tcp-btn.sm { padding:3px 8px; font-size:11.5px; }
+.tcp-stats { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+.tcp-stat { background:#fff; border:1px solid #e3e8ef; border-radius:10px; padding:12px 14px; }
+.tcp-stat .lbl { font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:#718096; font-weight:700; }
+.tcp-stat .val { font-size:21px; font-weight:700; margin-top:2px; }
+.tcp-stat .hint { color:#718096; font-size:11px; }
+.tcp-stat.good .val { color:#12805c; } .tcp-stat.bad .val { color:#c53030; }
+.tcp-legend { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; }
+.tcp-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; }
+.tcp-calendar .dow { text-align:center; font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:#718096; font-weight:700; padding:3px 0; }
+.tcp-day { border:1px solid #e6eaf0; border-radius:8px; min-height:88px; padding:6px 7px; font-size:11.5px; background:#fff; position:relative; }
+.tcp-day.out { background:#f8f9fb; opacity:.55; }
+.tcp-day .dn { font-weight:700; font-size:12px; }
+.tcp-day .tm { margin-top:4px; font-variant-numeric:tabular-nums; }
+.tcp-day .tot { color:#718096; font-size:10.5px; }
+.tcp-day .bar { position:absolute; left:0; top:0; bottom:0; width:3px; border-radius:8px 0 0 8px; }
+.tcp-day details { margin-top:3px; }
+.tcp-day summary { cursor:pointer; color:#1f5eff; font-size:10px; list-style:none; }
+.tcp-day summary::-webkit-details-marker { display:none; }
+.tcp-day .ev { margin:3px 0 0; padding:0; list-style:none; }
+.tcp-day .ev li { font-size:10px; border-top:1px dashed #eef0f4; padding:1px 0; }
+.tcp-badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:10.5px; font-weight:700; background:#eef1f5; color:#4a5568; }
+.tcp-badge.green{background:#e6f6ef;color:#12805c}.tcp-badge.amber{background:#fdf3dd;color:#b7791f}
+.tcp-badge.orange{background:#fdece3;color:#c05621}.tcp-badge.blue{background:#e8f1fb;color:#2b6cb0}
+.tcp-badge.red{background:#fdeaea;color:#c53030}.tcp-badge.gray{background:#eef1f5;color:#718096}
+.tcp-badge.violet{background:#f0eafb;color:#6b46c1}.tcp-badge.teal{background:#e4f4f4;color:#2c7a7b}
+.tcp-grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.tcp-form label { display:block; font-size:12px; font-weight:700; color:#4a5568; margin-bottom:8px; }
+.tcp-form input, .tcp-form select, .tcp-form textarea { display:block; width:100%; margin-top:3px; padding:6px 8px; border:1px solid #cfd7e3; border-radius:6px; font:inherit; font-size:13px; background:#fff; }
+.tcp-formrow { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.tcp-days { display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 12px; }
+.tcp-days label { display:inline-flex; align-items:center; gap:4px; font-weight:400; margin:0; }
+.tcp-days input { width:auto; margin:0; }
+.tcp-form button { margin-top:4px; }
+.tcp-tablewrap { overflow-x:auto; }
+.tcp-table { width:100%; border-collapse:collapse; font-size:13px; }
+.tcp-table th, .tcp-table td { border-bottom:1px solid #edf0f4; padding:7px 8px; text-align:left; vertical-align:top; }
+.tcp-table th { font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:#718096; background:#fafbfd; }
+.tcp-table td.num, .tcp-table th.num { text-align:right; }
+.tcp-table details summary { cursor:pointer; color:#1f5eff; list-style:none; }
+.tcp-list { margin:0; padding:0; list-style:none; }
+.tcp-list li { display:flex; justify-content:space-between; gap:10px; padding:9px 0; border-bottom:1px solid #edf0f4; font-size:13px; }
+.tcp-list li:last-child { border-bottom:0; }
+.tcp-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.tcp-inline { display:flex; gap:8px; align-items:center; }
+.tcp-inline select { padding:6px 9px; border:1px solid #cfd7e3; border-radius:7px; font:inherit; font-size:13px; background:#fff; }
+.tcp-empty { padding:18px; text-align:center; color:#718096; font-size:13px; }
+.tcp-muted { color:#718096; font-size:12px; }
+.tcp .ev { margin:3px 0 0; padding:0; list-style:none; }
+.tcp .ev li { font-size:10.5px; border-top:1px dashed #eef0f4; padding:1px 0; }
+@media(max-width:900px){.tcp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.tcp-grid2{grid-template-columns:1fr}}
+@media(max-width:560px){.tcp-calendar{gap:3px}.tcp-day{min-height:70px;padding:4px;font-size:10.5px}.tcp-stats{grid-template-columns:1fr 1fr}}
+.tcp-dialog { border:0; border-radius:14px; padding:0; width:min(520px, calc(100vw - 32px)); box-shadow:0 24px 64px rgba(15,26,43,.28); }
+.tcp-dialog::backdrop { background:rgba(15,26,43,.55); backdrop-filter:blur(2px); }
+.tcp-dialog form { padding:20px; margin:0; }
+.tcp-dialog .tcp-dialog-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:18px 20px 0; margin:0; }
+.tcp-dialog form .tcp-dialog-head { padding:0 0 10px; }
+.tcp-dialog-head h2 { margin:0; font-size:18px; }
+.tcp-dialog-close { border:0; background:#eef1f6; width:32px; height:32px; border-radius:50%; font-size:20px; line-height:1; cursor:pointer; color:#4a5568; }
+.tcp-dialog-close:hover { background:#e3e8f0; }
+.tcp-dialog .tcp-list { padding:0 20px 20px; margin:0; }
+.tcp-dialog .tcp-empty { padding:20px; }
+.tcp-badge.pink{background:#fde8f3;color:#b83280}
+.tcp-day.s-vacation .bar{background:#b83280}
