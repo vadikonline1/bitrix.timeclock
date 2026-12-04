@@ -38,6 +38,13 @@ class Calculator
             return 0;
         }
 
+        // Never calculate the future: sessions for future days are pure fiction
+        // (and were showing up as "absent 0h" months).
+        $todayLimit = new DateTimeImmutable(date('Y-m-d'));
+        if ($toDate > $todayLimit) {
+            $toDate = $todayLimit;
+        }
+
         if ($toDate < $fromDate) {
             return 0;
         }
@@ -148,6 +155,12 @@ class Calculator
         $connection = \Bitrix\Main\Application::getConnection();
 
         // Build all rows first so a failure never leaves the period without data.
+        if ($events === [] && $this->countSessions($employeeIds, $fromBound, $toBound) === 0) {
+            // Nothing imported for this range and nothing to correct: writing
+            // "absent 0h" rows here is exactly how a whole portal turns into zeros.
+            return 0;
+        }
+
         $rows = [];
         $signatures = [];
 
@@ -240,21 +253,8 @@ class Calculator
             }
         }
 
-        // Remove only stale sessions, after the new rows are safely written.
-        if ($existing !== []) {
-            foreach (array_keys($existing) as $key) {
-                if (isset($signatures[$key])) {
-                    continue;
-                }
-                [$employeeId, $sessionDate] = explode('|', (string) $key, 2);
-                $connection->queryExecute(sprintf(
-                    "DELETE FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID = %d AND SESSION_DATE = '%s'",
-                    (int) $employeeId,
-                    $connection->getSqlHelper()->forSql($sessionDate)
-                ));
-            }
-        }
-
+        // Sessions are only ever inserted/updated here. Automatic deletion is
+        // disabled on purpose: a bad date range must never be able to wipe data.
         return count($changed);
     }
 
@@ -305,6 +305,24 @@ class Calculator
         }
 
         return $signatures;
+    }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     */
+    private function countSessions(array $employeeIds, string $from, string $to): int
+    {
+        $connection = \Bitrix\Main\Application::getConnection();
+
+        $res = $connection->query(
+            'SELECT COUNT(*) AS CNT FROM b_bitrix_timeclock_session'
+            .' WHERE EMPLOYEE_ID IN ('.implode(',', array_map('intval', $employeeIds)).')'
+            ." AND SESSION_DATE >= '".$connection->getSqlHelper()->forSql($from)."'"
+            ." AND SESSION_DATE <= '".$connection->getSqlHelper()->forSql($to)."'"
+        );
+        $row = $res->fetch();
+
+        return (int) ($row['CNT'] ?? 0);
     }
 
     private function rowSignature(array $row): string

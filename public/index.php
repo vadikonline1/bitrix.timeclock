@@ -15,6 +15,13 @@ use Bitrix\Timeclock\Settings;
 
 Loader::includeModule('bitrix.timeclock');
 
+// One-time-per-day legacy date repair (dd.mm.yyyy -> Y-m-d).
+try {
+    \Bitrix\Timeclock\DateRepair::runOncePerDay();
+} catch (\Throwable) {
+    // Never block the public page.
+}
+
 global $USER;
 
 if (! $USER->IsAuthorized()) {

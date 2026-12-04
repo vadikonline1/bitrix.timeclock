@@ -37,4 +37,5 @@ Loader::registerAutoLoadClasses($module_id, [
     'Bitrix\Timeclock\Schema' => 'lib/Schema.php',
     'Bitrix\Timeclock\VacationService' => 'lib/VacationService.php',
     'Bitrix\Timeclock\Cleanup' => 'lib/Cleanup.php',
+    'Bitrix\Timeclock\DateRepair' => 'lib/DateRepair.php',
 ]);

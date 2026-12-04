@@ -131,10 +131,12 @@ class ImportService
         }
 
         if ($replace && $employeeIds !== []) {
-            global $DB;
-            $DB->Query(
-                "DELETE FROM b_bitrix_timeclock_event WHERE EVENT_DATE BETWEEN '".$DB->ForSql($periodFrom)."' AND '".$DB->ForSql($periodTo)."' AND EMPLOYEE_ID IN (".implode(',', array_map('intval', $employeeIds)).")"
-            );
+            // Legacy rows may still hold dd.mm.yyyy, so the period must be matched
+            // in PHP after normalization - a SQL BETWEEN would miss them and the
+            // "replace" import would then skip every row as a duplicate.
+            DateRepair::run();
+            $this->deleteRowsInPeriod('b_bitrix_timeclock_event', 'EVENT_DATE', $employeeIds, $periodFrom, $periodTo);
+            $this->deleteRowsInPeriod('b_bitrix_timeclock_session', 'SESSION_DATE', $employeeIds, $periodFrom, $periodTo);
         }
 
         // Compare against existing rows by hand: EVENT_DATE is a string column,
@@ -295,6 +297,31 @@ class ImportService
             sprintf('%04d-%02d-%02d', $year, $startMonth, $startDay),
             sprintf('%04d-%02d-%02d', $endYear, $endMonth, $endDay),
         ];
+    }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     */
+    private function deleteRowsInPeriod(string $table, string $dateColumn, array $employeeIds, string $from, string $to): void
+    {
+        $connection = \Bitrix\Main\Application::getConnection();
+        $res = $connection->query(
+            'SELECT ID, '.$dateColumn.' FROM '.$table
+            .' WHERE EMPLOYEE_ID IN ('.implode(',', array_map('intval', $employeeIds)).')'
+        );
+
+        $deleteIds = [];
+        while ($row = $res->fetch()) {
+            $date = VacationService::normalizeDate((string) $row[$dateColumn]);
+            if ($date === '' || $date < $from || $date > $to) {
+                continue;
+            }
+            $deleteIds[] = (int) $row['ID'];
+        }
+
+        foreach (array_chunk($deleteIds, 500) as $chunk) {
+            $connection->queryExecute('DELETE FROM '.$table.' WHERE ID IN ('.implode(',', $chunk).')');
+        }
     }
 
     private function eventKey(array $row): string

@@ -23,6 +23,13 @@ global $USER;
 
 Loader::includeModule('bitrix.timeclock');
 
+// One-time-per-day legacy date repair (dd.mm.yyyy -> Y-m-d). Cheap no-op once clean.
+try {
+    \Bitrix\Timeclock\DateRepair::runOncePerDay();
+} catch (\Throwable) {
+    // Never block the admin page.
+}
+
 if (! ($USER instanceof \CUser)) {
     $APPLICATION->AuthForm('Sesiune Bitrix invalidă.');
     die();
@@ -371,12 +378,24 @@ try {
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=schedules&ok=schedule&lang='.LANGUAGE_ID);
                     break;
 
+                case 'date_repair':
+                    $repaired = \Bitrix\Timeclock\DateRepair::run();
+                    $repairedTotal = array_sum($repaired);
+                    $_SESSION['ACSM_DATE_REPAIR'] = $repairedTotal;
+                    LocalRedirect($APPLICATION->GetCurPage().'?tab=settings&ok=date_repair&n='.$repairedTotal.'&lang='.LANGUAGE_ID);
+                    break;
+
                 case 'cleanup':
                     $cleanup = Cleanup::deleteOldNow();
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=settings&ok=cleanup&n='.(int) $cleanup['events'].'&lang='.LANGUAGE_ID);
                     break;
 
                 case 'recalculate':
+                    \Bitrix\Timeclock\DateRepair::run();
+                    // Explicit global rebuild: drop phantom future sessions only.
+                    $connection->queryExecute(
+                        "DELETE FROM b_bitrix_timeclock_session WHERE SESSION_DATE > '".date('Y-m-d')."'"
+                    );
                     $from = EventTable::getList(['select' => ['EVENT_DATE'], 'order' => ['EVENT_DATE' => 'ASC'], 'limit' => 1])->fetch();
                     if (empty($from['EVENT_DATE'])) {
                         $messages[] = 'Nu există evenimente importate — nu se poate recalcula pontajul.';
@@ -446,6 +465,7 @@ $noticeMessages = [
     'recalculated' => 'Pontajul a fost recalculat.',
     'auto' => 'Potrivire automată finalizată: '.((int) ($_GET['n'] ?? 0)).' angajați asociați.',
     'cleanup' => 'Curățare finalizată: '.((int) ($_GET['n'] ?? 0)).' evenimente vechi șterse.',
+    'date_repair' => 'Date reparate: '.((int) ($_GET['n'] ?? 0)).' înregistrări convertite în format Y-m-d.',
 ];
 $notice = $noticeMessages[$ok] ?? '';
 
@@ -962,6 +982,11 @@ if ($notice !== '') {
                 <?= bitrix_sessid_post() ?>
                 <input type="hidden" name="acsm_action" value="cleanup">
                 <button class="acsm-btn danger" type="submit">Curăță acum > <?= Settings::retentionMonths() ?> luni</button>
+            </form>
+            <form method="post">
+                <?= bitrix_sessid_post() ?>
+                <input type="hidden" name="acsm_action" value="date_repair">
+                <button class="acsm-btn" type="submit">Repară datele (format vechi dd.mm.yyyy)</button>
             </form>
         </div>
     </div>

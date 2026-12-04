@@ -1,15 +1,19 @@
 <?php
-// Static guard: recalculation must never blanket-delete a period.
+// Static guard: recalculation must never delete sessions.
 $src = file_get_contents(__DIR__.'/../lib/Calculator.php');
 
 $checks = [
     'no period DELETE' => ! preg_match('/DELETE FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID IN/', $src),
-    'per-row delete only' => substr_count($src, 'DELETE FROM b_bitrix_timeclock_session WHERE EMPLOYEE_ID = %d') === 1,
+    'no DELETE at all' => ! str_contains($src, 'DELETE FROM b_bitrix_timeclock_session'),
     'upsert insert' => str_contains($src, 'ON DUPLICATE KEY UPDATE'),
     'signature compare' => str_contains($src, 'loadExistingSignatures'),
     'transaction' => str_contains($src, 'startTransaction') && str_contains($src, 'rollbackTransaction'),
-    'rows built before delete' => strpos($src, 'loadExistingSignatures') < strpos($src, 'DELETE FROM'),
+    'empty-range guard' => str_contains($src, 'countSessions'),
 ];
+
+$import = file_get_contents(__DIR__.'/../lib/ImportService.php');
+$checks['replace deletes by normalized date'] = str_contains($import, 'deleteRowsInPeriod')
+    && ! str_contains($import, "DELETE FROM b_bitrix_timeclock_event WHERE EVENT_DATE BETWEEN");
 
 $ok = true;
 foreach ($checks as $name => $pass) {

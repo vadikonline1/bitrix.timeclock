@@ -291,6 +291,12 @@ $statusClass = static fn (string $status): string => match ($status) {
             <div class="tcp-card"><div class="tcp-empty">Nu aveți angajați în departamentele pe care le gestionați.</div></div>
         <?php else: ?>
             <?php $tm = $team['month']; $summary = $tm['summary']; ?>
+            <?php if ((int) $summary['worked'] === 0 && (int) $summary['expected'] === 0): ?>
+                <div class="tcp-alert err" style="margin-bottom:12px;">
+                    Nu există pontaj calculat pentru <?= htmlspecialchars($result['MONTH_LABEL']) ?> — niciun eveniment ACS importat pentru această lună.
+                    Importați exportul ACS pentru perioada respectivă (Administrare → Import), apoi apăsați <b>Recalculează tot pontajul</b>.
+                </div>
+            <?php endif; ?>
             <div class="tcp-stats">
                 <div class="tcp-stat"><div class="lbl">Ore lucrate</div><div class="val"><?= $fmt($summary['worked']) ?></div><div class="hint">din <?= $fmt($summary['expected']) ?></div></div>
                 <div class="tcp-stat <?= $summary['delta'] >= 0 ? 'good' : 'bad' ?>"><div class="lbl">Diferență</div><div class="val"><?= $fmtSigned($summary['delta']) ?></div></div>
