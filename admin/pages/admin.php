@@ -319,15 +319,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
 
                 case 'schedule':
                     $employeeId = (int) ($_POST['employee_id'] ?? 0);
-                    $departmentId = (int) ($_POST['department_id'] ?? 0);
-                    if (! $employeeId && ! $departmentId) {
-                        throw new \RuntimeException('Alegeți un angajat sau un departament.');
+                    if (! $employeeId) {
+                        throw new \RuntimeException('Alegeți angajatul pentru care se salvează orarul.');
                     }
 
-                    // Orar individual is deliberately single-employee: never touch other people's data.
-                    if ($employeeId) {
-                        $departmentId = 0;
-                    }
+                    // Schedules are always per-employee: no department-wide writes, ever.
+                    $departmentId = 0;
 
                     $workDays = array_values(array_filter(array_map('intval', (array) ($_POST['work_days'] ?? [])), static fn (int $day) => $day >= 1 && $day <= 7));
                     if ($workDays === []) {
@@ -360,28 +357,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         .implode(', ', $globalQuoted).')'
                     );
 
-$employeeIds = null;
-                    if ($employeeId) {
-                        $employeeIds = [(int) $employeeId];
-                    } elseif ($departmentId) {
-                        $employeeIds = array_map('intval', array_column(EmployeeTable::getList([
-                            'select' => ['ID'],
-                            'filter' => ['=DEPARTMENT_ID' => $departmentId],
-                        ])->fetchAll(), 'ID'));
-                    }
-
-                    if ($employeeIds) {
-                        try {
-                            (new Calculator)->recalculateRange(
-                                $validFrom,
-                                $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')),
-                                array_map('intval', $employeeIds)
-                            );
-                        } catch (\Throwable $recalcError) {
-                            // Schedule is saved; a recalculation problem must never
-                            // break the page or look like data loss.
-                            $_SESSION['ACSM_RECALC_ERROR'] = $recalcError->getMessage();
-                        }
+try {
+                        (new Calculator)->recalculateRange(
+                            $validFrom,
+                            $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')),
+                            [(int) $employeeId]
+                        );
+                    } catch (\Throwable $recalcError) {
+                        // Schedule is saved; a recalculation problem must never
+                        // break the page or look like data loss.
+                        $_SESSION['ACSM_RECALC_ERROR'] = $recalcError->getMessage();
                     }
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=schedules&ok=schedule&lang='.LANGUAGE_ID);
                     break;
@@ -606,7 +591,7 @@ if ($notice !== '') {
                 <tr><td>Ieșire</td><td><b>outside / out</b></td></tr>
                 <tr><td>Zi de lucru</td><td><b>prima intrare – ultima ieșire</b></td></tr>
                 <tr><td>Pauze</td><td><b>informative, nu se scad</b></td></tr>
-                <tr><td>Orare</td><td><b>angajat → departament → global</b></td></tr>
+                <tr><td>Orare</td><td><b>individuale pe angajat → global</b> (fără orare pe departament)</td></tr>
             </table>
         </div>
     </div>
@@ -806,7 +791,6 @@ if ($notice !== '') {
     <?php endif; ?>
     <?php
     $employees = EmployeeTable::getList(['order' => ['CARD_HOLDER_NAME' => 'ASC']])->fetchAll();
-    $bitrixDepartments = acsm_bitrix_departments();
     $schedules = ScheduleTable::getList(['order' => ['VALID_FROM' => 'DESC'], 'limit' => 200])->fetchAll();
     $employeeNames = [];
     foreach ($employees as $employee) {
@@ -821,20 +805,11 @@ if ($notice !== '') {
             <input type="hidden" name="acsm_action" value="schedule">
             <div class="row">
                 <div class="field">
-                    <label>Angajat (opțional)</label>
-                    <select name="employee_id">
-                        <option value="0">— orar pe departament —</option>
+                    <label>Angajat</label>
+                    <select name="employee_id" required>
+                        <option value="0">— alegeți angajatul —</option>
                         <?php foreach ($employees as $employee): ?>
                             <option value="<?= (int) $employee['ID'] ?>"><?= acsm_h($employee['CARD_HOLDER_NAME']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="field">
-                    <label>Departament Bitrix24 (dacă nu e angajat)</label>
-                    <select name="department_id">
-                        <option value="0">— niciunul —</option>
-                        <?php foreach ($bitrixDepartments as $department): ?>
-                            <option value="<?= (int) $department['ID'] ?>"><?= acsm_h($department['NAME']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -842,7 +817,6 @@ if ($notice !== '') {
                 <div class="field"><label>Minute necesare</label><input type="number" name="required_minutes" value="<?= Settings::requiredMinutes() ?>" min="60" max="1440" required></div>
                 <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
                 <div class="field"><label>Valabil de la</label><input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></div>
-                <div class="field" style="flex:1 1 100%;"><?php if ($employeeId > 0): ?><div class="acsm-notice" style="border-color:#cfe6cf;background:#f4faf4;margin:0;">Se aplică <b>doar angajatului selectat</b> — pontajul celorlalți angajați nu este modificat.</div><?php else: ?><div class="acsm-notice warn" style="margin:0;">Fără angajat selectat se aplică pe <b>tot departamentul</b> și recalculează pe toți cei din el.</div><?php endif; ?></div>
                 <div class="field"><label>Valabil până la</label><input type="date" name="valid_to"></div>
             </div>
             <div class="acsm-days" style="margin-bottom:10px;">
@@ -857,11 +831,11 @@ if ($notice !== '') {
     <div class="acsm-card">
         <h2>Orare existente</h2>
         <table class="acsm-table">
-            <thead><tr><th>Angajat / departament</th><th>Start</th><th class="num">Necesar</th><th class="num">Pauză</th><th>Zile</th><th>Valabil</th></tr></thead>
+            <thead><tr><th>Angajat</th><th>Start</th><th class="num">Necesar</th><th class="num">Pauză</th><th>Zile</th><th>Valabil</th></tr></thead>
             <tbody>
             <?php foreach ($schedules as $schedule): ?>
                 <tr>
-                    <td><?= $schedule['EMPLOYEE_ID'] ? acsm_h($employeeNames[(int) $schedule['EMPLOYEE_ID']] ?? '#'.$schedule['EMPLOYEE_ID']) : ('Dept: '.acsm_h($bitrixDepartments[(int) $schedule['DEPARTMENT_ID']]['NAME'] ?? ('#'.(int) $schedule['DEPARTMENT_ID']))) ?></td>
+                    <td><?= acsm_h($employeeNames[(int) $schedule['EMPLOYEE_ID']] ?? ('#'.(int) $schedule['EMPLOYEE_ID'])) ?></td>
                     <td><?= acsm_h((string) $schedule['START_TIME']) ?></td>
                     <td class="num"><?= acsm_fmt((int) $schedule['REQUIRED_MINUTES']) ?></td>
                     <td class="num"><?= (int) $schedule['BREAK_MINUTES'] ?>m</td>

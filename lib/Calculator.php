@@ -62,26 +62,21 @@ class Calculator
         }
 
         $employeeIds = array_map(static fn (array $row) => (int) $row['ID'], $employees);
-        $departmentIds = array_values(array_unique(array_filter(array_map(
-            static fn (array $row) => (int) ($row['DEPARTMENT_ID'] ?? 0),
-            $employees
-        ))));
-
+        // Only per-employee schedules: department schedules are not used for calculation.
         $schedules = ScheduleTable::getList([
             'filter' => [
-                'LOGIC' => 'OR',
                 '@EMPLOYEE_ID' => $employeeIds,
-                '@DEPARTMENT_ID' => $departmentIds === [] ? [-1] : $departmentIds,
+                '!EMPLOYEE_ID' => null,
             ],
             'order' => ['VALID_FROM' => 'DESC'],
         ])->fetchAll();
 
         $scheduleMap = [];
         foreach ($schedules as $schedule) {
-            $scheduleMap[(int) ($schedule['EMPLOYEE_ID'] ?? 0)][] = $schedule;
             if (empty($schedule['EMPLOYEE_ID'])) {
-                $scheduleMap['d'.(int) $schedule['DEPARTMENT_ID']][] = $schedule;
+                continue;
             }
+            $scheduleMap[(int) $schedule['EMPLOYEE_ID']][] = $schedule;
         }
 
         $fromBound = $fromDate->format('Y-m-d');
@@ -395,13 +390,6 @@ class Calculator
             $scheduleMap[(int) $employee['ID']] ?? [],
             $valid
         ));
-
-        if ($matching === []) {
-            $matching = array_values(array_filter(
-                $scheduleMap['d'.(int) ($employee['DEPARTMENT_ID'] ?? 0)] ?? [],
-                $valid
-            ));
-        }
 
         usort($matching, static fn (array $a, array $b) => strcmp((string) $b['VALID_FROM'], (string) $a['VALID_FROM']));
 
