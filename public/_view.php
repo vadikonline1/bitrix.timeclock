@@ -17,6 +17,10 @@ $link = static function (array $overrides = []) use ($page, $query): string {
     return $page.'?'.http_build_query(array_merge($query, $overrides));
 };
 
+$currentMonth = date('Y-m');
+$isFutureMonth = $month > $currentMonth;
+$canGoNext = $month < $currentMonth;
+
 $fmt = static fn (int $minutes): string => sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
 $fmtSigned = static fn (int $minutes): string => ($minutes > 0 ? '+' : ($minutes < 0 ? '−' : '')).sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
 $statusClass = static fn (string $status): string => match ($status) {
@@ -60,7 +64,11 @@ $statusClass = static fn (string $status): string => match ($status) {
                 <div class="tcp-monthnav">
                     <a class="tcp-btn" href="<?= htmlspecialchars($link(['month' => $result['PREV_MONTH']])) ?>">←</a>
                     <span><?= htmlspecialchars($result['MONTH_LABEL']) ?></span>
-                    <a class="tcp-btn" href="<?= htmlspecialchars($link(['month' => $result['NEXT_MONTH']])) ?>">→</a>
+                    <?php if ($canGoNext): ?>
+                        <a class="tcp-btn" href="<?= htmlspecialchars($link(['month' => $result['NEXT_MONTH']])) ?>">→</a>
+                    <?php else: ?>
+                        <span class="tcp-btn" style="opacity:.4;cursor:default;">→</span>
+                    <?php endif; ?>
                 </div>
                 <div class="tcp-actions">
                     <a class="tcp-btn <?= $view === 'table' ? 'primary' : '' ?>" href="<?= htmlspecialchars($link(['view' => 'table'])) ?>">Tabel</a>
@@ -70,6 +78,11 @@ $statusClass = static fn (string $status): string => match ($status) {
                 </div>
             </div>
 
+            <?php if ($isFutureMonth): ?>
+                <div class="tcp-alert" style="margin-bottom:12px;">
+                    <?= htmlspecialchars($result['MONTH_LABEL']) ?> este o lună viitoare — pontajul se calculează doar până la ziua curentă.
+                </div>
+            <?php endif; ?>
             <div class="tcp-stats">
                 <div class="tcp-stat"><div class="lbl">Ore lucrate</div><div class="val"><?= $fmt($summary['worked']) ?></div><div class="hint">din <?= $fmt($summary['expected']) ?></div></div>
                 <div class="tcp-stat <?= $summary['delta'] >= 0 ? 'good' : 'bad' ?>"><div class="lbl">Diferență</div><div class="val"><?= $fmtSigned($summary['delta']) ?></div><div class="hint">față de orar</div></div>
@@ -244,7 +257,11 @@ $statusClass = static fn (string $status): string => match ($status) {
             <div class="tcp-monthnav">
                 <a class="tcp-btn" href="<?= htmlspecialchars($link(['tab' => 'team', 'month' => $result['PREV_MONTH'], 'employee_id' => $team['selectedId']])) ?>">←</a>
                 <span><?= htmlspecialchars($result['MONTH_LABEL']) ?></span>
-                <a class="tcp-btn" href="<?= htmlspecialchars($link(['tab' => 'team', 'month' => $result['NEXT_MONTH'], 'employee_id' => $team['selectedId']])) ?>">→</a>
+                <?php if ($canGoNext): ?>
+                    <a class="tcp-btn" href="<?= htmlspecialchars($link(['tab' => 'team', 'month' => $result['NEXT_MONTH'], 'employee_id' => $team['selectedId']])) ?>">→</a>
+                <?php else: ?>
+                    <span class="tcp-btn" style="opacity:.4;cursor:default;">→</span>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -291,7 +308,11 @@ $statusClass = static fn (string $status): string => match ($status) {
             <div class="tcp-card"><div class="tcp-empty">Nu aveți angajați în departamentele pe care le gestionați.</div></div>
         <?php else: ?>
             <?php $tm = $team['month']; $summary = $tm['summary']; ?>
-            <?php if ((int) $summary['worked'] === 0 && (int) $summary['expected'] === 0): ?>
+            <?php if ($isFutureMonth): ?>
+                <div class="tcp-alert" style="margin-bottom:12px;">
+                    <?= htmlspecialchars($result['MONTH_LABEL']) ?> este o lună viitoare — pontajul se calculează doar până la ziua curentă.
+                </div>
+            <?php elseif ((int) $summary['worked'] === 0 && (int) $summary['expected'] === 0): ?>
                 <div class="tcp-alert err" style="margin-bottom:12px;">
                     Nu există pontaj calculat pentru <?= htmlspecialchars($result['MONTH_LABEL']) ?> — niciun eveniment ACS importat pentru această lună.
                     Importați exportul ACS pentru perioada respectivă (Administrare → Import), apoi apăsați <b>Recalculează tot pontajul</b>.
