@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS b_bitrix_timeclock_session (
     STATUS VARCHAR(20) NOT NULL,
     EVENTS_COUNT INT NOT NULL DEFAULT 0,
     REMOTE_ENTRY_ID INT NULL,
+    NOTIFY_SENT CHAR(1) NOT NULL DEFAULT 'N',
     PRIMARY KEY (ID),
     UNIQUE KEY ux_bitrix_timeclock_session (EMPLOYEE_ID, SESSION_DATE),
     KEY ix_bitrix_timeclock_session_date (SESSION_DATE)

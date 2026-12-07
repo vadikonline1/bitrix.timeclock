@@ -8,7 +8,7 @@ namespace Bitrix\Timeclock;
  */
 class Schema
 {
-    public const VERSION = '1.1.0';
+    public const VERSION = '1.1.1';
 
     /**
      * Idempotent structural upgrades. Runs once per module version, on the first
@@ -50,6 +50,12 @@ class Schema
         $step('schedule.BREAK_PAID', static function () use ($connection): void {
             $connection->queryExecute(
                 "ALTER TABLE b_bitrix_timeclock_schedule ADD COLUMN BREAK_PAID CHAR(1) NOT NULL DEFAULT 'N'"
+            );
+        });
+
+        $step('session.NOTIFY_SENT', static function () use ($connection): void {
+            $connection->queryExecute(
+                "ALTER TABLE b_bitrix_timeclock_session ADD COLUMN NOTIFY_SENT CHAR(1) NOT NULL DEFAULT 'N'"
             );
         });
 

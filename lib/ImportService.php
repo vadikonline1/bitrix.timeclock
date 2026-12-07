@@ -228,6 +228,12 @@ class ImportService
 
         $sessionCount = $this->calculator->recalculateRange($periodFrom, $periodTo, $employeeIds);
 
+        try {
+            LateNotifier::run($periodFrom, $periodTo);
+        } catch (\Throwable) {
+            // Notifications must never break an import.
+        }
+
         if ($sessionCount === 0) {
             $errors[] = 'Nu s-au putut calcula sesiuni din evenimentele importate.';
             $this->dbUpdate('b_bitrix_timeclock_batch', [

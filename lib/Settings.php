@@ -50,6 +50,11 @@ class Settings
         return self::getInt('TOLERANCE_MINUTES', 10);
     }
 
+    public static function notifyLate(): bool
+    {
+        return self::get('NOTIFY_LATE', 'N') === 'Y';
+    }
+
     public static function pauseThresholdMinutes(): int
     {
         return self::getInt('PAUSE_THRESHOLD_MINUTES', 30);
