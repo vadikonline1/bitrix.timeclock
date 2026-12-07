@@ -143,6 +143,25 @@ function acsm_status_badge(string $status): string
     return '<span class="acsm-badge '.($colors[$status] ?? 'gray').'">'.acsm_h(\Bitrix\Timeclock\CalculationEngine::statusLabel($status)).'</span>';
 }
 
+/**
+ * Difference between worked and expected time: an arrow instead of a sign,
+ * green when extra time was worked, red when it is missing.
+ */
+function acsm_delta_html(int $minutes): string
+{
+    $absolute = abs($minutes);
+    $label = sprintf('%dh %02dm', intdiv($absolute, 60), $absolute % 60);
+
+    if ($minutes === 0) {
+        return '0h 00m';
+    }
+
+    $color = $minutes > 0 ? '#12805c' : '#c53030';
+    $arrow = $minutes > 0 ? '↑' : '↓';
+
+    return '<span style="color:'.$color.';font-weight:600;white-space:nowrap">'.$arrow.' '.$label.'</span>';
+}
+
 function acsm_bitrix_departments(): array
 {
     try {
@@ -1200,7 +1219,7 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                     <td><?= acsm_h((string) $employee['ACS_DEPARTMENT']) ?></td>
                     <td class="num"><?= acsm_fmt($summary['worked_minutes']) ?></td>
                     <td class="num"><?= acsm_fmt($summary['expected_minutes']) ?></td>
-                    <td class="num"><?= acsm_h($reports->formatSigned($summary['delta_minutes'])) ?></td>
+                    <td class="num"><?= acsm_delta_html((int) $summary['delta_minutes']) ?></td>
                     <td class="num"><?= $summary['absent_days'] ?></td>
                     <td class="num"><?= $summary['late_days'] ?></td>
                     <td class="num"><?= $summary['remote_days'] ?></td>
@@ -1219,7 +1238,7 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <td colspan="2">Total</td>
                 <td class="num"><?= acsm_fmt($totals['worked']) ?></td>
                 <td></td>
-                <td class="num"><?= acsm_h($reports->formatSigned($totals['delta'])) ?></td>
+                <td class="num"><?= acsm_delta_html((int) $totals['delta']) ?></td>
                 <td class="num"><?= $totals['absent'] ?></td>
                 <td class="num"><?= $totals['late'] ?></td>
                 <td class="num"><?= $totals['remote'] ?></td>

@@ -22,7 +22,20 @@ $isFutureMonth = $month > $currentMonth;
 $canGoNext = $month < $currentMonth;
 
 $fmt = static fn (int $minutes): string => sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
-$fmtSigned = static fn (int $minutes): string => ($minutes > 0 ? '+' : ($minutes < 0 ? '−' : '')).sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
+// Difference shown as a colored arrow: ↑ green for extra time, ↓ red for missing time.
+$fmtSigned = static function (int $minutes): string {
+    $absolute = abs($minutes);
+    $label = sprintf('%dh %02dm', intdiv($absolute, 60), $absolute % 60);
+
+    if ($minutes === 0) {
+        return '0h 00m';
+    }
+
+    $color = $minutes > 0 ? '#12805c' : '#c53030';
+    $arrow = $minutes > 0 ? '↑' : '↓';
+
+    return '<span style="color:'.$color.';font-weight:600;white-space:nowrap">'.$arrow.' '.$label.'</span>';
+};
 $statusClass = static fn (string $status): string => match ($status) {
     'on_time' => 'green', 'late' => 'amber', 'late_recovered' => 'amber', 'early_leave' => 'orange', 'overtime' => 'blue',
     'absent' => 'red', 'incomplete' => 'gray', 'remote' => 'violet', 'field_visit' => 'teal', 'vacation' => 'pink', default => 'gray',
