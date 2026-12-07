@@ -900,7 +900,7 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
     <?php endif; ?>
     <?php
     $employees = EmployeeTable::getList(['order' => ['CARD_HOLDER_NAME' => 'ASC']])->fetchAll();
-    $schedules = ScheduleTable::getList(['order' => ['VALID_FROM' => 'DESC'], 'limit' => 200])->fetchAll();
+    $schedules = \Bitrix\Timeclock\ScheduleService::rowsAll();
     $employeeNames = [];
     foreach ($employees as $employee) {
         $employeeNames[(int) $employee['ID']] = $employee['CARD_HOLDER_NAME'];

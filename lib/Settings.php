@@ -146,5 +146,10 @@ class Settings
         foreach ($values as $key => $value) {
             Option::set(self::MODULE_ID, $key, (string) $value);
         }
+
+        // Defaults are cached per request; settings changed mid-request must win.
+        if (class_exists(ScheduleService::class)) {
+            ScheduleService::flush();
+        }
     }
 }

@@ -595,12 +595,9 @@ function tc_team_data(string $month): array
 
     if ($selected) {
         $monthData = tc_employee_month($selectedId, $month);
-        $schedules = ScheduleTable::getList([
-            'select' => ['ID', 'EMPLOYEE_ID', 'DEPARTMENT_ID', 'START_TIME', 'END_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'BREAK_PAID', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO'],
-            'filter' => ['=EMPLOYEE_ID' => $selectedId],
-            'order' => ['VALID_FROM' => 'DESC'],
-            'limit' => 50,
-        ])->fetchAll();
+        // Plain SQL: independent of the ORM field map and of newly added columns.
+        $schedules = \Bitrix\Timeclock\ScheduleService::rowsForEmployees([$selectedId])[$selectedId] ?? [];
+        $schedules = array_slice($schedules, 0, 50);
     }
 
     return [

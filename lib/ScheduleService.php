@@ -15,6 +15,61 @@ class ScheduleService
     public const DEFAULT_BREAK = 60;
     public const DEFAULT_REQUIRED = 480;
 
+    /** @var array<string,mixed>|null */
+    private static ?array $defaultsCache = null;
+
+    public static function flush(): void
+    {
+        self::$defaultsCache = null;
+    }
+
+    /**
+     * Raw schedule rows per employee. Deliberately plain SQL: the ORM entity
+     * may not know a freshly added column yet, and reading a schedule must
+     * never depend on the ORM field cache.
+     *
+     * @param  array<int,int|string>  $employeeIds
+     * @return array<int,array<int,array<string,mixed>>>
+     */
+    public static function rowsForEmployees(array $employeeIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $employeeIds))));
+        if ($ids === []) {
+            return [];
+        }
+
+        $connection = \Bitrix\Main\Application::getConnection();
+        $res = $connection->query(
+            'SELECT * FROM b_bitrix_timeclock_schedule WHERE EMPLOYEE_ID IN ('.implode(',', $ids).')'
+            .' ORDER BY VALID_FROM DESC, ID DESC'
+        );
+
+        $map = [];
+        while ($row = $res->fetch()) {
+            $map[(int) $row['EMPLOYEE_ID']][] = $row;
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array<int,array<string,mixed>>
+     */
+    public static function rowsAll(): array
+    {
+        $connection = \Bitrix\Main\Application::getConnection();
+        $res = $connection->query(
+            'SELECT * FROM b_bitrix_timeclock_schedule ORDER BY VALID_FROM DESC, ID DESC'
+        );
+
+        $rows = [];
+        while ($row = $res->fetch()) {
+            $rows[] = $row;
+        }
+
+        return $rows;
+    }
+
     /**
      * Planned schedule of the company, used whenever an employee has no
      * personalized schedule enabled.
@@ -23,6 +78,10 @@ class ScheduleService
      */
     public static function defaults(): array
     {
+        if (self::$defaultsCache !== null) {
+            return self::$defaultsCache;
+        }
+
         $start = self::normalizeTime(Settings::startTime(), self::DEFAULT_START);
         $end = self::normalizeTime(Settings::endTime(), self::DEFAULT_END);
         $break = max(0, min(240, Settings::breakMinutes()));
@@ -34,7 +93,7 @@ class ScheduleService
             $norm = max(60, $span - ($paid ? 0 : $break));
         }
 
-        return [
+        return self::$defaultsCache = [
             'start_time' => $start,
             'end_time' => $end,
             'break_minutes' => $break,

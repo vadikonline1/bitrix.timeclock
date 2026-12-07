@@ -17,6 +17,38 @@ class Calculator
 
     public function recalculateRange(?string $from, ?string $to, ?array $employeeIds = null): int
     {
+        $from = $this->normalizeDate((string) $from);
+        $to = $this->normalizeDate((string) $to);
+
+        if ($from === '' || $to === '') {
+            return 0;
+        }
+
+        // Month-sized windows: a year of data for the whole company used to be
+        // loaded into memory at once, which is what exhausted the 256M limit.
+        $start = new DateTimeImmutable($from);
+        $end = new DateTimeImmutable($to);
+        $total = 0;
+        $guard = 0;
+
+        while ($start <= $end && $guard++ < 60) {
+            $windowEnd = $start->modify('last day of this month');
+            if ($windowEnd > $end) {
+                $windowEnd = $end;
+            }
+
+            $total += $this->recalculateWindow($start->format('Y-m-d'), $windowEnd->format('Y-m-d'), $employeeIds);
+            $start = $windowEnd->modify('+1 day');
+        }
+
+        return $total;
+    }
+
+    /**
+     * One month (or less) at a time: events, sessions and rows stay small.
+     */
+    private function recalculateWindow(?string $from, ?string $to, ?array $employeeIds = null): int
+    {
         $from = $from !== null ? trim($from) : '';
         $to = $to !== null ? trim($to) : '';
 
@@ -58,11 +90,20 @@ class Calculator
             $employeeFilter['@ID'] = array_map('intval', $employeeIds);
         }
 
-        $employees = EmployeeTable::getList([
-            'select' => ['ID', 'DEPARTMENT_ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'USE_CUSTOM_SCHEDULE'],
-            'filter' => $employeeFilter,
-            'order' => ['ID' => 'ASC'],
-        ])->fetchAll();
+        try {
+            $employees = EmployeeTable::getList([
+                'select' => ['ID', 'DEPARTMENT_ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'USE_CUSTOM_SCHEDULE'],
+                'filter' => $employeeFilter,
+                'order' => ['ID' => 'ASC'],
+            ])->fetchAll();
+        } catch (\Throwable) {
+            // Column not migrated yet: keep working on the company default.
+            $employees = EmployeeTable::getList([
+                'select' => ['ID', 'DEPARTMENT_ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME'],
+                'filter' => $employeeFilter,
+                'order' => ['ID' => 'ASC'],
+            ])->fetchAll();
+        }
 
         if ($employees === []) {
             return 0;
@@ -70,31 +111,22 @@ class Calculator
 
         $employeeIds = array_map(static fn (array $row) => (int) $row['ID'], $employees);
         // Only per-employee schedules: department schedules are not used for calculation.
-        $schedules = ScheduleTable::getList([
-            'filter' => [
-                '@EMPLOYEE_ID' => $employeeIds,
-                '!EMPLOYEE_ID' => null,
-            ],
-            'order' => ['VALID_FROM' => 'DESC'],
-        ])->fetchAll();
-
-        $scheduleMap = [];
-        foreach ($schedules as $schedule) {
-            if (empty($schedule['EMPLOYEE_ID'])) {
-                continue;
-            }
-            $scheduleMap[(int) $schedule['EMPLOYEE_ID']][] = $schedule;
-        }
+        // Read through plain SQL so a stale ORM field map can never break the engine.
+        $scheduleMap = ScheduleService::rowsForEmployees($employeeIds);
 
         $fromBound = $fromDate->format('Y-m-d');
         $toBound = $toDate->format('Y-m-d');
 
         // Read rows through plain SQL so the string DATE column can never be
         // compared numerically or fail to parse.
-        $eventRes = \Bitrix\Main\Application::getConnection()->query(
+        $eventConnection = \Bitrix\Main\Application::getConnection();
+        $eventSql = $eventConnection->getSqlHelper();
+        $eventRes = $eventConnection->query(
             'SELECT EMPLOYEE_ID, EVENT_DATE, EVENT_TIME, DIRECTION, DOOR FROM b_bitrix_timeclock_event'
             .' WHERE EMPLOYEE_ID IN ('.implode(',', array_map('intval', $employeeIds)).')'
-            .' ORDER BY EVENT_TIME ASC'
+            ." AND EVENT_DATE >= '".$eventSql->forSql($fromBound)."'"
+            ." AND EVENT_DATE <= '".$eventSql->forSql($toBound)."'"
+            .' ORDER BY EVENT_DATE ASC, EVENT_TIME ASC'
         );
 
         $events = [];
