@@ -613,6 +613,16 @@ class LateNotifier
         $parts = [];
         $connection = Application::getConnection();
 
+        try {
+            $tables = $connection->query(
+                "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
+                ." AND (TABLE_NAME LIKE 'b_hr%' OR TABLE_NAME LIKE 'b_uts_intranet%' OR TABLE_NAME LIKE 'b_intranet%')"
+            )->fetchAll();
+            $parts[] = 'tables=['.implode(',', array_map(static fn ($row) => (string) $row['TABLE_NAME'], $tables)).']';
+        } catch (\Throwable $exception) {
+            $parts[] = 'tables: '.$exception->getMessage();
+        }
+
         foreach (['b_hr_structure_node', 'b_intranet_department'] as $table) {
             try {
                 $row = $connection->query('SELECT * FROM '.$table.' WHERE ID = '.(int) $departmentId)->fetch();
