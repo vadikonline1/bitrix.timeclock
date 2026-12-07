@@ -220,16 +220,10 @@ class LateNotifier
 
         foreach ($managers as $managerId) {
             $text = $message.(isset($line[$managerId]) ? "\n".$line[$managerId] : '');
-            self::notifyUser(
-                $managerId,
-                'Declarație remote',
-                $text,
-                'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId,
-                [
-                    ['TITLE' => 'Aprobă', 'VALUE' => 'approved', 'TYPE' => 'accept'],
-                    ['TITLE' => 'Respinge', 'VALUE' => 'rejected', 'TYPE' => 'cancel'],
-                ]
-            );
+            // Plain system notification with signed action links. Native IM
+            // confirm buttons are not actionable for module notifications on
+            // every portal, so we do not show dead buttons.
+            self::notifyUser($managerId, 'Declarație remote', $text, 'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId);
         }
     }
 
@@ -489,6 +483,11 @@ class LateNotifier
         self::log('confirm', $managerId, 'entry='.$entryId.' '.$value);
 
         return true;
+    }
+
+    public static function logEvent(string $stage, string $detail): void
+    {
+        self::log($stage, Permissions::userId(), $detail);
     }
 
     public static function lastLog(): string
