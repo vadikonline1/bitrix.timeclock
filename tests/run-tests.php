@@ -159,6 +159,14 @@ $matcher = new Bitrix\Timeclock\NameMatcher;
 $assert($matcher->score('Irina.Timofeeva', 'Irina Timofeeva') >= 90, 'dot-separated name matches');
 $assert($matcher->score('Bordian Alexandru', 'Alexandru Bordian') >= 80, 'reversed name matches');
 
+echo "ScheduleService\n";
+$zeroBreak = Bitrix\Timeclock\ScheduleService::fromRow([
+    'START_TIME' => '09:00', 'END_TIME' => '18:00', 'BREAK_MINUTES' => 0,
+    'BREAK_PAID' => 'N', 'REQUIRED_MINUTES' => 0,
+]);
+$assert($zeroBreak['required_minutes'] === 480, '0-minute break keeps the 8h norm');
+$assert($zeroBreak['end_time'] === '18:00', '0-minute break keeps the planned end');
+
 echo "AcsParser\n";
 $sample = getenv('ACSM_SAMPLE_XLS');
 if ($sample && is_file($sample)) {

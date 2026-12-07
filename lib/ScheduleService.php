@@ -89,7 +89,9 @@ class ScheduleService
         $span = self::spanMinutes($start, $end);
         $norm = Settings::requiredMinutes();
 
-        if ($norm <= 0) {
+        if ($break === 0) {
+            $norm = self::zeroBreakNorm($span);
+        } elseif ($norm <= 0) {
             $norm = max(60, $span - ($paid ? 0 : $break));
         }
 
@@ -127,14 +129,22 @@ class ScheduleService
         $endRaw = trim((string) ($row['END_TIME'] ?? ''));
         if ($endRaw !== '') {
             $end = self::normalizeTime($endRaw, self::DEFAULT_END);
-            // Explicit norm wins when present; otherwise derive it from the plan.
-            $required = $storedRequired > 0 ? $storedRequired : max(60, self::spanMinutes($start, $end) - ($paid ? 0 : $break));
+            if ($break === 0) {
+                // No lunch break planned: the norm is the standard workday
+                // (8h), not the whole 09:00-18:00 span.
+                $required = self::zeroBreakNorm(self::spanMinutes($start, $end));
+            } else {
+                // Explicit norm wins when present; otherwise derive it from the plan.
+                $required = $storedRequired > 0 ? $storedRequired : max(60, self::spanMinutes($start, $end) - ($paid ? 0 : $break));
+            }
         } else {
             if ($storedRequired <= 0) {
                 $storedRequired = self::DEFAULT_REQUIRED + ($paid ? 0 : $break);
             }
             $end = self::addMinutes($start, $storedRequired);
-            $required = max(60, $storedRequired - ($paid ? 0 : $break));
+            $required = $break === 0
+                ? self::zeroBreakNorm(self::spanMinutes($start, $end))
+                : max(60, $storedRequired - ($paid ? 0 : $break));
         }
 
         $workDays = array_values(array_filter(array_map('intval', explode(',', (string) ($row['WORK_DAYS'] ?? '')))));
@@ -217,6 +227,21 @@ class ScheduleService
         $total = (self::minutes($time) + $minutes) % (24 * 60);
 
         return sprintf('%02d:%02d', intdiv($total, 60), $total % 60);
+    }
+
+    /**
+     * Norm for a schedule with no planned break: the standard day (8h by
+     * default), never more than the scheduled presence. A 0-minute break must
+     * not turn a 09:00-18:00 plan into a 9-hour expectation.
+     */
+    private static function zeroBreakNorm(int $span): int
+    {
+        $norm = Settings::requiredMinutes();
+        if ($norm <= 0) {
+            $norm = self::DEFAULT_REQUIRED;
+        }
+
+        return max(60, min($span, $norm));
     }
 
     public static function normalizeTime(string $value, string $fallback): string

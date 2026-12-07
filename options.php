@@ -21,7 +21,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && check_bitrix_sessid()) {
     $optEnd = ScheduleService::normalizeTime((string) ($_POST['DEFAULT_END_TIME'] ?? '18:00'), '18:00');
     $optBreak = max(0, min(240, (int) ($_POST['BREAK_MINUTES'] ?? 60)));
     $optPaid = ! empty($_POST['BREAK_PAID']);
-    $autoNorm = max(60, ScheduleService::spanMinutes($optStart, $optEnd) - ($optPaid ? 0 : $optBreak));
+    $optSpan = ScheduleService::spanMinutes($optStart, $optEnd);
+    $autoNorm = $optBreak === 0
+        ? min($optSpan, ScheduleService::DEFAULT_REQUIRED)
+        : max(60, $optSpan - ($optPaid ? 0 : $optBreak));
 
     Settings::save([
         'DEFAULT_START_TIME' => $optStart,

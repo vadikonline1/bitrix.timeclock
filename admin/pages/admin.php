@@ -297,7 +297,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     $defaultEnd = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['end_time'] ?? '18:00'), '18:00');
                     $defaultBreak = max(0, min(240, (int) ($_POST['break_minutes'] ?? 60)));
                     $defaultPaid = ! empty($_POST['break_paid']);
-                    $autoNorm = max(60, acsm_span_minutes($defaultStart, $defaultEnd, 540) - ($defaultPaid ? 0 : $defaultBreak));
+                    $defaultSpan = acsm_span_minutes($defaultStart, $defaultEnd, 540);
+                    // A 0-minute break means "8h standard day", not the whole span.
+                    $autoNorm = $defaultBreak === 0
+                        ? min($defaultSpan, \Bitrix\Timeclock\ScheduleService::DEFAULT_REQUIRED)
+                        : max(60, $defaultSpan - ($defaultPaid ? 0 : $defaultBreak));
                     $overrideNorm = trim((string) ($_POST['required_minutes'] ?? ''));
 
                     Settings::save([
@@ -414,7 +418,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     $breakMinutes = max(0, min(240, (int) ($_POST['break_minutes'] ?? 60)));
                     $breakPaid = ! empty($_POST['break_paid']);
                     $span = acsm_span_minutes($startTime, $endTime, 540);
-                    $autoNorm = max(60, $span - ($breakPaid ? 0 : $breakMinutes));
+                    $autoNorm = $breakMinutes === 0
+                        ? min($span, \Bitrix\Timeclock\ScheduleService::DEFAULT_REQUIRED)
+                        : max(60, $span - ($breakPaid ? 0 : $breakMinutes));
                     $overrideNorm = trim((string) ($_POST['required_minutes'] ?? ''));
                     $requiredMinutes = $overrideNorm !== ''
                         ? max(60, min(1440, (int) $overrideNorm))

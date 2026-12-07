@@ -103,7 +103,9 @@ class Schema
                 $start = Settings::startTime();
                 Settings::save([
                     'DEFAULT_END_TIME' => ScheduleService::addMinutes($start, $presence),
-                    'REQUIRED_MINUTES' => max(60, $presence - $break),
+                    'REQUIRED_MINUTES' => $break === 0
+                        ? min($presence, ScheduleService::DEFAULT_REQUIRED)
+                        : max(60, $presence - $break),
                 ]);
             }
 
