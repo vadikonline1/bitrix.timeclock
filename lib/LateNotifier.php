@@ -381,46 +381,77 @@ class LateNotifier
      */
     private static function managerUserIdsFor(array $employee): array
     {
-        $departmentIds = [];
-
-        if ((int) ($employee['DEPARTMENT_ID'] ?? 0) > 0) {
-            $departmentIds[] = (int) $employee['DEPARTMENT_ID'];
-        }
-
         $userId = (int) ($employee['BITRIX_USER_ID'] ?? 0);
+
+        // The authoritative "Supervisor" of a user is the UF_HEAD user field,
+        // exactly what the profile shows under "Additional information".
+        $managerIds = [];
+
         if ($userId > 0) {
-            try {
-                if (Loader::includeModule('intranet') && class_exists('\CIntranetUtils')) {
-                    foreach ((array) \CIntranetUtils::GetUserDepartments($userId) as $departmentId) {
-                        $departmentIds[] = (int) $departmentId;
-                    }
-                }
-            } catch (\Throwable) {
+            $supervisorId = self::supervisorId($userId);
+            if ($supervisorId > 0) {
+                $managerIds[] = $supervisorId;
+                self::log('supervisor', $userId, 'uf_head='.$supervisorId);
             }
         }
 
-        $managerIds = self::headsOf($departmentIds);
-
-        if ($managerIds === [] && trim((string) ($employee['ACS_DEPARTMENT'] ?? '')) !== '') {
-            try {
-                $connection = Application::getConnection();
-                $value = $connection->queryScalar(
-                    'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''
-                    .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\') LIMIT 1'
-                );
-                if ($value) {
-                    $managerIds = self::headsOf([(int) $value]);
-                }
-            } catch (\Throwable) {
-            }
-        }
-
+        // Fallback to the intranet department head chain only when the profile
+        // has no supervisor assigned. Never broadcast to administrators.
         if ($managerIds === []) {
-            $managerIds = self::settingsGroupUsers();
-            self::log('remote-fallback', $userId, 'settings group users='.implode(',', $managerIds));
+            $departmentIds = [];
+            if ((int) ($employee['DEPARTMENT_ID'] ?? 0) > 0) {
+                $departmentIds[] = (int) $employee['DEPARTMENT_ID'];
+            }
+
+            if ($userId > 0) {
+                try {
+                    if (Loader::includeModule('intranet') && class_exists('\CIntranetUtils')) {
+                        foreach ((array) \CIntranetUtils::GetUserDepartments($userId) as $departmentId) {
+                            $departmentIds[] = (int) $departmentId;
+                        }
+                    }
+                } catch (\Throwable) {
+                }
+            }
+
+            $managerIds = self::headsOf($departmentIds);
+
+            if ($managerIds === [] && trim((string) ($employee['ACS_DEPARTMENT'] ?? '')) !== '') {
+                try {
+                    $connection = Application::getConnection();
+                    $value = $connection->queryScalar(
+                        'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''
+                        .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\') LIMIT 1'
+                    );
+                    if ($value) {
+                        $managerIds = self::headsOf([(int) $value]);
+                    }
+                } catch (\Throwable) {
+                }
+            }
+
+            self::log('dept-heads', $userId, 'managers='.implode(',', $managerIds));
         }
 
-        return $managerIds;
+        return array_values(array_unique(array_filter($managerIds)));
+    }
+
+    /**
+     * Direct supervisor of a portal user (profile field UF_HEAD).
+     */
+    private static function supervisorId(int $userId): int
+    {
+        try {
+            $row = \Bitrix\Main\UserTable::getList([
+                'select' => ['ID', 'UF_HEAD'],
+                'filter' => ['=ID' => $userId],
+                'limit' => 1,
+            ])->fetch();
+
+            return (int) ($row['UF_HEAD'] ?? 0);
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 
     /**
@@ -440,8 +471,10 @@ class LateNotifier
 
             while ($current > 0 && $guard++ < 10) {
                 try {
+                    // SELECT * because the parent column name differs between
+                    // Bitrix versions (PARENT / PARENT_ID / PARENT_SECTION_ID).
                     $row = $connection->query(
-                        'SELECT PARENT_SECTION_ID, UF_HEAD FROM b_intranet_department WHERE ID = '.(int) $current
+                        'SELECT * FROM b_intranet_department WHERE ID = '.(int) $current
                     )->fetch();
                 } catch (\Throwable) {
                     break;
@@ -456,7 +489,8 @@ class LateNotifier
                     $managerIds[] = $head;
                 }
 
-                $current = (int) ($row['PARENT_SECTION_ID'] ?? 0);
+                $parent = (int) ($row['PARENT'] ?? ($row['PARENT_ID'] ?? ($row['PARENT_SECTION_ID'] ?? 0)));
+                $current = $parent;
             }
         }
 
