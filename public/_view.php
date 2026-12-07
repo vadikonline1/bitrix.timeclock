@@ -375,8 +375,8 @@ $statusClass = static fn (string $status): string => match ($status) {
                             <input type="hidden" name="employee_id" value="<?= (int) $team['selectedId'] ?>">
                             <div class="tcp-formrow">
                                 <label>Ora start<input type="time" name="start_time" value="09:00" required></label>
-                                <label>Minute necesare<input type="number" name="required_minutes" value="540" min="60" max="1440" required></label>
-                                <label>Pauză (min)<input type="number" name="break_minutes" value="60" min="0" max="240"></label>
+                                <label>Ora sfârșit<input type="time" name="end_time" value="18:00" required></label>
+                                <label>Pauză (min, informativ)<input type="number" name="break_minutes" value="60" min="0" max="240"></label>
                             </div>
                             <div class="tcp-formrow">
                                 <label>Valabil de la<input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></label>

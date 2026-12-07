@@ -72,6 +72,26 @@ function acsm_fmt(int $minutes): string
     return sprintf('%dh %02dm', intdiv($minutes, 60), $minutes % 60);
 }
 
+/**
+ * Presence span between two HH:MM values. Overnight spans are supported.
+ */
+function acsm_span_minutes(string $start, string $end, int $fallback): int
+{
+    if (! preg_match('/^(\d{1,2}):(\d{2})/', $start, $startMatch)
+        || ! preg_match('/^(\d{1,2}):(\d{2})/', $end, $endMatch)) {
+        return $fallback;
+    }
+
+    $startMinutes = ((int) $startMatch[1]) * 60 + (int) $startMatch[2];
+    $endMinutes = ((int) $endMatch[1]) * 60 + (int) $endMatch[2];
+
+    if ($endMinutes <= $startMinutes) {
+        $endMinutes += 24 * 60;
+    }
+
+    return max(60, min(1440, $endMinutes - $startMinutes));
+}
+
 function acsm_normalize_date(string $value): string
 {
     $value = trim($value);
@@ -252,9 +272,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         $workDays = [1, 2, 3, 4, 5];
                     }
 
+                    $defaultStart = (string) ($_POST['start_time'] ?? '09:00');
+                    $defaultRequired = isset($_POST['end_time']) && trim((string) $_POST['end_time']) !== ''
+                        ? acsm_span_minutes($defaultStart, (string) $_POST['end_time'], 540)
+                        : acsm_span_minutes($defaultStart, '18:00', 540);
+
                     Settings::save([
-                        'DEFAULT_START_TIME' => (string) ($_POST['start_time'] ?? '09:00'),
-                        'REQUIRED_MINUTES' => max(60, min(1440, (int) ($_POST['required_minutes'] ?? 540))),
+                        'DEFAULT_START_TIME' => $defaultStart,
+                        'REQUIRED_MINUTES' => $defaultRequired,
                         'BREAK_MINUTES' => max(0, min(240, (int) ($_POST['break_minutes'] ?? 60))),
                         'TOLERANCE_MINUTES' => max(0, min(120, (int) ($_POST['tolerance_minutes'] ?? 10))),
                         'PAUSE_THRESHOLD_MINUTES' => max(0, min(240, (int) ($_POST['pause_threshold_minutes'] ?? 30))),
@@ -345,12 +370,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     $globalConn = Application::getConnection();
                     $globalSql = $globalConn->getSqlHelper();
 
+                    $startTime = (string) ($_POST['start_time'] ?? '09:00');
+                    $requiredMinutes = isset($_POST['end_time']) && trim((string) $_POST['end_time']) !== ''
+                        ? acsm_span_minutes($startTime, (string) $_POST['end_time'], 540)
+                        : acsm_span_minutes($startTime, '18:00', 540);
+
                     $globalValues = [
                         $employeeId ?: null,
                         $departmentId ?: null,
-                        $globalSql->forSql((string) ($_POST['start_time'] ?? '09:00')),
-                        max(60, min(1440, (int) ($_POST['required_minutes'] ?? 540))),
-                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 60))),
+                        $globalSql->forSql($startTime),
+                        $requiredMinutes,
+                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 0))),
                         $globalSql->forSql(implode(',', $workDays)),
                         $globalSql->forSql($validFrom),
                         $validTo !== '' ? $globalSql->forSql($validTo) : null,
@@ -611,6 +641,7 @@ if ($notice !== '') {
                 <tr><td>Ieșire</td><td><b>outside / out</b></td></tr>
                 <tr><td>Zi de lucru</td><td><b>prima intrare – ultima ieșire</b></td></tr>
                 <tr><td>Pauze</td><td><b>informative, nu se scad</b></td></tr>
+                <tr><td>Necesar / zi</td><td><b>ora sfârșit − ora start</b> (pauza nu se adaugă)</td></tr>
                 <tr><td>Orare</td><td><b>individuale pe angajat → global</b> (fără orare pe departament)</td></tr>
             </table>
         </div>
@@ -834,8 +865,8 @@ if ($notice !== '') {
                     </select>
                 </div>
                 <div class="field"><label>Ora start</label><input type="time" name="start_time" value="<?= acsm_h(Settings::startTime()) ?>" required></div>
-                <div class="field"><label>Minute necesare</label><input type="number" name="required_minutes" value="<?= Settings::requiredMinutes() ?>" min="60" max="1440" required></div>
-                <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Ora sfârșit</label><input type="time" name="end_time" value="18:00" required></div>
+                <div class="field"><label>Pauză (min, informativ)</label><input type="number" name="break_minutes" value="<?= (int) Settings::breakMinutes() ?>" min="0" max="240"></div>
                 <div class="field"><label>Valabil de la</label><input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></div>
                 <div class="field"><label>Valabil până la</label><input type="date" name="valid_to"></div>
             </div>
@@ -871,7 +902,11 @@ if ($notice !== '') {
     </div>
 
 <?php elseif ($tab === 'settings'): ?>
-    <?php $workDays = Settings::workDays(); $dayNames = [1 => 'Luni', 2 => 'Marți', 3 => 'Miercuri', 4 => 'Joi', 5 => 'Vineri', 6 => 'Sâmbătă', 7 => 'Duminică']; ?>
+    <?php
+    $workDays = Settings::workDays();
+    $defaultEndTotal = (new \Bitrix\Timeclock\CalculationEngine)->toMinutes(Settings::startTime()) + Settings::requiredMinutes();
+    $defaultEndTime = sprintf('%02d:%02d', intdiv($defaultEndTotal, 60) % 24, $defaultEndTotal % 60);
+    $dayNames = [1 => 'Luni', 2 => 'Marți', 3 => 'Miercuri', 4 => 'Joi', 5 => 'Vineri', 6 => 'Sâmbătă', 7 => 'Duminică']; ?>
     <div class="acsm-card">
         <h2>Parametrii globali de calcul</h2>
         <form method="post" class="acsm-form">
@@ -918,7 +953,7 @@ if ($notice !== '') {
             <?php endif; ?>
             <div class="row">
                 <div class="field"><label>Ora implicită de start</label><input type="time" name="start_time" value="<?= acsm_h(Settings::startTime()) ?>" required></div>
-                <div class="field"><label>Minute necesare / zi</label><input type="number" name="required_minutes" value="<?= Settings::requiredMinutes() ?>" min="60" max="1440" required></div>
+                <div class="field"><label>Ora implicită de sfârșit</label><input type="time" name="end_time" value="<?= acsm_h($defaultEndTime) ?>" required></div>
                 <div class="field"><label>Pauză (min, informativ)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
                 <div class="field"><label>Toleranță (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"></div>
                 <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"></div>

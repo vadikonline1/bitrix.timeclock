@@ -22,12 +22,22 @@ $schedule = ['start_time' => '09:00', 'required_minutes' => 540, 'tolerance_minu
 $schedule60 = ['start_time' => '08:00', 'required_minutes' => 480, 'break_minutes' => 60, 'tolerance_minutes' => 10];
 $fullDay = $engine->calculate([
     ['event_time' => '08:00', 'direction' => 'in'],
-    ['event_time' => '17:00', 'direction' => 'out'],
+    ['event_time' => '16:00', 'direction' => 'out'],
 ], $schedule60, true);
-$assert($fullDay['worked_minutes'] === 540, '08:00-17:00 with 60m break is 9h worked');
-$assert($fullDay['expected_minutes'] === 540, 'expected includes the 60m break (9h)');
+$assert($fullDay['worked_minutes'] === 480, '08:00-16:00 is 8h worked');
+$assert($fullDay['expected_minutes'] === 480, 'break is not added to expected');
 $assert($fullDay['delta_minutes'] === 0, 'full day has zero difference');
 $assert($fullDay['status'] === 'on_time', 'full day is on time');
+
+// 09:00-18:00 schedule with a 60m break must not demand 10h.
+$schedule9to18 = ['start_time' => '09:00', 'required_minutes' => 540, 'break_minutes' => 60, 'tolerance_minutes' => 10];
+$officeDay = $engine->calculate([
+    ['event_time' => '08:38', 'direction' => 'in'],
+    ['event_time' => '18:02', 'direction' => 'out'],
+], $schedule9to18, true);
+$assert($officeDay['expected_minutes'] === 540, '09:00-18:00 with break expects 9h');
+$assert($officeDay['status'] !== 'early_leave', 'leaving at 18:02 is not an early leave');
+$assert($officeDay['status'] !== 'late', 'arriving at 08:38 is not late');
 
 $schedule0 = ['start_time' => '08:00', 'required_minutes' => 480, 'break_minutes' => 0, 'tolerance_minutes' => 10];
 $noBreak = $engine->calculate([

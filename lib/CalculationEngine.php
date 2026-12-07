@@ -14,9 +14,10 @@ class CalculationEngine
      */
     public function calculate(array $events, array $schedule, bool $isWorkday, ?string $remoteType = null, ?string $autoExitTime = null): array
     {
-        $expected = $isWorkday
-            ? (int) $schedule['required_minutes'] + (int) ($schedule['break_minutes'] ?? 0)
-            : 0;
+        // Expected = presence required by the schedule (start -> end).
+        // The break is informational: it is stored and displayed, never added here,
+        // otherwise a 09:00-18:00 schedule with a 60m break demanded 10h.
+        $expected = $isWorkday ? (int) $schedule['required_minutes'] : 0;
 
         if ($events === []) {
             if ($remoteType !== null) {

@@ -158,9 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     $columns = ['EMPLOYEE_ID', 'START_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO', 'CREATED_BY', 'CREATED_AT'];
                     $values = [
                         (int) $employeeId,
-                        $sql->forSql((string) ($_POST['start_time'] ?? '09:00')),
-                        max(60, min(1440, (int) ($_POST['required_minutes'] ?? 540))),
-                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 60))),
+                        $sql->forSql($startTime = (string) ($_POST['start_time'] ?? '09:00')),
+                        tc_span_minutes($startTime, (string) ($_POST['end_time'] ?? '18:00')),
+                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 0))),
                         $sql->forSql(implode(',', $workDays)),
                         $sql->forSql($validFrom),
                         $validTo !== '' ? $sql->forSql($validTo) : null,
@@ -331,6 +331,23 @@ function tc_is_system_exit(array $session, array $events): bool
     $last = $events === [] ? null : $events[count($events) - 1];
 
     return $last !== null && ($last['DIRECTION'] ?? '') === 'in';
+}
+
+function tc_span_minutes(string $start, string $end, int $fallback = 540): int
+{
+    if (! preg_match('/^(\d{1,2}):(\d{2})/', $start, $startMatch)
+        || ! preg_match('/^(\d{1,2}):(\d{2})/', $end, $endMatch)) {
+        return $fallback;
+    }
+
+    $startMinutes = ((int) $startMatch[1]) * 60 + (int) $startMatch[2];
+    $endMinutes = ((int) $endMatch[1]) * 60 + (int) $endMatch[2];
+
+    if ($endMinutes <= $startMinutes) {
+        $endMinutes += 24 * 60;
+    }
+
+    return max(60, min(1440, $endMinutes - $startMinutes));
 }
 
 function tc_normalize_date(string $value): string
