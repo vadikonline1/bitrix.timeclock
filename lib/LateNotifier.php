@@ -140,6 +140,7 @@ class LateNotifier
                 if ($buttons && defined('IM_NOTIFY_CONFIRM')) {
                     $fields['NOTIFY_TYPE'] = IM_NOTIFY_CONFIRM;
                     $fields['NOTIFY_BUTTONS'] = $buttons;
+                    $fields['FROM_USER_ID'] = 1;
                 }
 
                 $result = \CIMNotify::Add($fields);
@@ -237,6 +238,9 @@ class LateNotifier
      */
     public static function remoteDecision(array $entry, string $decision): void
     {
+        // Clear the pending notification even when decision mails are off.
+        self::clearRemoteNotifications((int) ($entry['ID'] ?? 0));
+
         if (! Settings::notifyRemote()) {
             return;
         }
@@ -252,6 +256,43 @@ class LateNotifier
             .' a fost '.($decision === 'approved' ? 'aprobată' : 'respinsă').'.';
 
         self::notifyUser($userId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE-DECISION|'.(int) ($entry['ID'] ?? 0).'|'.$decision);
+    }
+
+    /**
+     * Removes the pending-declaration notification from every supervisor once
+     * the declaration has been decided.
+     */
+    public static function clearRemoteNotifications(int $entryId): void
+    {
+        $entryId = (int) $entryId;
+        if ($entryId <= 0) {
+            return;
+        }
+
+        try {
+            if (! Loader::includeModule('im') || ! class_exists('\CIMNotify')) {
+                return;
+            }
+
+            $tags = ['TIMECLOCK|REMOTE|'.$entryId];
+
+            $entry = RemoteTable::getList(['filter' => ['=ID' => $entryId], 'limit' => 1])->fetch();
+            if ($entry) {
+                $employee = self::employee((int) $entry['EMPLOYEE_ID']);
+                if ($employee) {
+                    foreach (self::managerUserIdsFor($employee) as $managerId) {
+                        $tags[] = 'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId;
+                    }
+                }
+            }
+
+            if (method_exists('\CIMNotify', 'DeleteByTag')) {
+                foreach (array_unique($tags) as $tag) {
+                    \CIMNotify::DeleteByTag($tag);
+                }
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /**
@@ -387,6 +428,8 @@ class LateNotifier
      */
     public static function onConfirmNotify(...$args): bool
     {
+        self::log('confirm-args', 0, json_encode($args, JSON_UNESCAPED_UNICODE) ?: '');
+
         $tag = '';
         $value = '';
 
