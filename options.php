@@ -76,11 +76,11 @@ if ($saved) {
         <td><input type="checkbox" name="BREAK_PAID" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>></td>
     </tr>
     <tr>
-        <td>Toleranță întârziere / plecare (minute):</td>
+        <td>Toleranță întârziere (minute):</td>
         <td><input type="number" name="TOLERANCE_MINUTES" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"></td>
     </tr>
     <tr>
-        <td>Prag pauză lungă (minute):</td>
+        <td>Prag pauză lungă (minute, absență scăzută din Lucrat):</td>
         <td><input type="number" name="PAUSE_THRESHOLD_MINUTES" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"></td>
     </tr>
     <tr>

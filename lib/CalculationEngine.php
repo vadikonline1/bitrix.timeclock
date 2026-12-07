@@ -8,7 +8,7 @@ namespace Bitrix\Timeclock;
  * Terms (never mix them):
  *  - planned schedule : start_time .. end_time from the employee's schedule
  *  - norm             : required_minutes the employee must work that day
- *  - effective worked : (last out - first in, clipped to the schedule start) - unpaid breaks
+ *  - effective worked : (last out - first in) - unpaid breaks
  *  - balance          : effective worked - norm
  */
 class CalculationEngine
@@ -72,9 +72,6 @@ class CalculationEngine
         }
 
         $inMinutes = $this->toMinutes($firstIn);
-        // Minutes before the shift never count as worked time: arriving earlier is
-        // reported separately, it must not create overtime by itself.
-        $workStart = max($inMinutes, $start);
 
         if ($lastOut === null) {
             return $this->result($firstIn, null, 0, $required, 'incomplete');
@@ -85,7 +82,8 @@ class CalculationEngine
             $outMinutes += 24 * 60; // shift that ends after midnight
         }
 
-        $presence = max(0, $outMinutes - $workStart);
+        // Worked = last out - first in (actual times, no clipping to the shift).
+        $presence = max(0, $outMinutes - $inMinutes);
 
         // Breaks are deducted once: the recorded long absences when they exist,
         // otherwise the planned unpaid break. Never both at the same time.
@@ -104,9 +102,13 @@ class CalculationEngine
 
         if (! $isWorkday) {
             $status = $worked > 0 ? 'overtime' : 'on_time';
-        } elseif ($worked < $required - $tolerance) {
-            // Being short of hours is the dominant fact; lateness is visible in İntrare.
-            $status = 'early_leave';
+        } elseif ($worked < $required) {
+            // A shortfall that is explained by a late arrival is lateness, not
+            // an early departure: the person stayed until the end of the shift.
+            $shortfall = $required - $worked;
+            $status = ($lateMinutes > $tolerance && $shortfall <= $lateMinutes + $tolerance)
+                ? 'late'
+                : 'early_leave';
         } elseif ($lateMinutes > $tolerance) {
             $status = 'late';
         } elseif ($worked > $required + $tolerance) {

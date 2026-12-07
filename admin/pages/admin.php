@@ -539,6 +539,11 @@ $notice = $noticeMessages[$ok] ?? '';
 if ($ok === 'import' && ! empty($_SESSION['ACSM_IMPORT_RESULT'])) {
     $batch = $_SESSION['ACSM_IMPORT_RESULT'];
     $notice .= ' Evenimente noi: '.(int) $batch['ROWS_IMPORTED'].', duplicate: '.(int) $batch['ROWS_SKIPPED'].', erori: '.(int) $batch['ROWS_FAILED'].'.';
+
+    if (! empty($batch['DUPLICATE_EXAMPLES'])) {
+        $notice .= ' Duplicatele sunt scanări identice (același angajat, aceeași zi, aceeași oră, aceeași ușă și direcție) — de obicei cartela citită de două ori sau o suprapunere cu un import anterior. Exemple: '
+            .implode('; ', array_map('strval', $batch['DUPLICATE_EXAMPLES'])).'.';
+    }
     unset($_SESSION['ACSM_IMPORT_RESULT']);
 }
 
@@ -1017,8 +1022,8 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
                 <div class="field"><label>Pauză plătită</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="break_paid" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>> da</label></div>
                 <div class="field"><label>Ore obligatorii (min)</label><input type="number" name="required_minutes" value="" placeholder="auto: <?= Settings::requiredMinutes() ?> (sfârșit − start − pauză)" min="60" max="1440"></div>
-                <div class="field"><label>Toleranță (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"></div>
-                <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Toleranță întârziere (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"><div class="acsm-hint">Sosirea până la start + toleranță nu se consideră întârziere. Peste acest prag statusul devine „Întârziere”.</div></div>
+                <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"><div class="acsm-hint">O absență reală dintre ieșire și reintrare mai mare decât acest prag este tratată ca pauză și se scade din Lucrat (ex. masa de prânz). Absențele scurte nu se scad. Dacă nu există nicio absență peste prag, se scade pauza planificată (dacă nu e plătită).</div></div>
             </div>
             <div class="acsm-days" style="margin:8px 0 14px;">
                 <?php foreach ($dayNames as $value => $label): ?>

@@ -54,3 +54,5 @@
 .acsm-day .ev{margin:3px 0 0;padding:0;list-style:none}.acsm-day .ev li{font-size:10px;border-top:1px dashed #eef0f4;padding:1px 0}
 @media(max-width:900px){.acsm-grid,.acsm-grid-3,.acsm-grid-4{grid-template-columns:1fr 1fr}}
 .acsm-badge.pink{background:#fde8f3;color:#b83280}
+
+.acsm-hint { margin-top: 6px; font-size: 11px; line-height: 1.35; color: #6b7280; max-width: 260px; }

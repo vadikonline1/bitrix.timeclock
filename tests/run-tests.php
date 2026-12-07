@@ -51,12 +51,12 @@ $assert($fullDay['expected_minutes'] === 480, 'norm is 8h');
 $assert($fullDay['delta_minutes'] === 0, 'full day has zero difference');
 $assert($fullDay['status'] === 'on_time', 'full day is on time');
 
-// Arriving 10 minutes early is punctuality, not overtime.
+// Arriving 10 minutes early counts in worked time (out - in), inside tolerance.
 $earlyArrival = $engine->calculate([
     ['event_time' => '07:50', 'direction' => 'in'],
     ['event_time' => '17:00', 'direction' => 'out'],
 ], $s8to17, true);
-$assert($earlyArrival['worked_minutes'] === 480, 'pre-shift minutes are not worked time');
+$assert($earlyArrival['worked_minutes'] === 490, 'pre-shift minutes count as worked time');
 $assert($earlyArrival['early_arrival_minutes'] === 10, 'early arrival is reported separately');
 $assert($earlyArrival['status'] === 'on_time', 'early arrival is not overtime');
 
@@ -80,7 +80,7 @@ $officeDay = $engine->calculate([
     ['event_time' => '12:30', 'direction' => 'in'],
     ['event_time' => '18:02', 'direction' => 'out'],
 ], $s9to18, true);
-$assert($officeDay['worked_minutes'] === 482, 'mid-day 30m gap is not a long break');
+$assert($officeDay['worked_minutes'] === 484, 'mid-day 30m gap is not a long break');
 $assert($officeDay['status'] === 'on_time', '09:00-18:02 is on time');
 
 // A real long absence replaces the planned break, it is never deducted twice.

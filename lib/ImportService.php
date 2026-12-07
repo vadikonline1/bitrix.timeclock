@@ -171,6 +171,12 @@ class ImportService
             $key = $this->eventKey($row);
             if (isset($existing[$key])) {
                 $skipped++;
+                if (count(self::$duplicateExamples) < 8) {
+                    self::$duplicateExamples[] = $event['card_holder_name']
+                        .' — '.$event['date'].' '.$event['time']
+                        .' — '.$event['direction']
+                        .($event['door'] !== '' ? ' — '.$event['door'] : '');
+                }
                 continue;
             }
 
@@ -230,7 +236,12 @@ class ImportService
             ], 'ID = '.(int) $batchId);
         }
 
-        return $this->loadBatch($batchId);
+        $batch = $this->loadBatch($batchId);
+        if ($batch !== null) {
+            $batch['DUPLICATE_EXAMPLES'] = self::$duplicateExamples;
+        }
+
+        return $batch;
     }
 
     /**
@@ -323,6 +334,9 @@ class ImportService
             $connection->queryExecute('DELETE FROM '.$table.' WHERE ID IN ('.implode(',', $chunk).')');
         }
     }
+
+    /** @var array<int,string> */
+    public static array $duplicateExamples = [];
 
     private function eventKey(array $row): string
     {
