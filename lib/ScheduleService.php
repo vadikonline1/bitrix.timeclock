@@ -101,6 +101,7 @@ class ScheduleService
             'required_minutes' => $norm,
             'tolerance_minutes' => Settings::toleranceMinutes(),
             'pause_threshold_minutes' => Settings::pauseThresholdMinutes(),
+            'deduct_recorded_pauses' => Settings::deductRecordedPauses(),
             'work_days' => Settings::workDays(),
             'source' => 'default',
         ];
@@ -147,6 +148,7 @@ class ScheduleService
             'required_minutes' => $required,
             'tolerance_minutes' => Settings::toleranceMinutes(),
             'pause_threshold_minutes' => Settings::pauseThresholdMinutes(),
+            'deduct_recorded_pauses' => Settings::deductRecordedPauses(),
             'work_days' => $workDays === [] ? [1, 2, 3, 4, 5] : $workDays,
             'source' => 'custom',
         ];

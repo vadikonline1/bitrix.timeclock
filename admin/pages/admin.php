@@ -286,6 +286,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     break;
 
                 case 'settings':
+                    $calcSnapshot = [Settings::startTime(), Settings::endTime(), Settings::breakMinutes(), Settings::breakPaid(), Settings::requiredMinutes(), Settings::toleranceMinutes(), Settings::pauseThresholdMinutes(), Settings::deductRecordedPauses(), Settings::workDays()];
                     $workDays = array_map('intval', (array) ($_POST['work_days'] ?? []));
                     $workDays = array_values(array_filter($workDays, static fn (int $day) => $day >= 1 && $day <= 7));
                     if ($workDays === []) {
@@ -318,6 +319,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         'VACATION_TO_PROPERTY' => trim((string) ($_POST['vacation_to_property'] ?? '')),
                         'RETENTION_MONTHS' => max(1, (int) ($_POST['retention_months'] ?? 12)),
                         'NOTIFY_LATE' => ! empty($_POST['notify_late']) ? 'Y' : 'N',
+                        'DEDUCT_RECORDED_PAUSES' => ! empty($_POST['deduct_recorded_pauses']) ? 'Y' : 'N',
                     ]);
 
                     if (! empty($_POST['notify_late'])) {
@@ -325,6 +327,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                             \Bitrix\Timeclock\LateNotifier::run(date('Y-m-d'), date('Y-m-d'));
                         } catch (\Throwable) {
                         }
+                    }
+
+                    $calcNow = [Settings::startTime(), Settings::endTime(), Settings::breakMinutes(), Settings::breakPaid(), Settings::requiredMinutes(), Settings::toleranceMinutes(), Settings::pauseThresholdMinutes(), Settings::deductRecordedPauses(), Settings::workDays()];
+                    if ($calcNow !== $calcSnapshot) {
+                        Settings::save(['NEEDS_RECALC' => 'Y']);
                     }
 
                     if (! empty($_POST['recalculate'])) {
@@ -1033,7 +1040,8 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <div class="field"><label>Pauză plătită</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="break_paid" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>> da</label></div>
                 <div class="field"><label>Ore obligatorii (min)</label><input type="number" name="required_minutes" value="" placeholder="auto: <?= Settings::requiredMinutes() ?> (sfârșit − start − pauză)" min="60" max="1440"></div>
                 <div class="field"><label>Toleranță întârziere (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"><div class="acsm-hint">Sosirea până la start + toleranță nu se consideră întârziere. Peste acest prag statusul devine „Întârziere”.</div></div>
-                <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"><div class="acsm-hint">O absență reală dintre ieșire și reintrare mai mare decât acest prag este tratată ca pauză și se scade din Lucrat (ex. masa de prânz). Absențele scurte nu se scad. Dacă nu există nicio absență peste prag, se scade pauza planificată (dacă nu e plătită).</div></div>
+                <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"><div class="acsm-hint">Se folosește doar dacă opțiunea de mai jos e activă: o absență reală dintre ieșire și reintrare mai mare decât acest prag este tratată ca pauză.</div></div>
+                <div class="field"><label>Scade pauzele lungi din Lucrat</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="deduct_recorded_pauses" value="1" <?= Settings::deductRecordedPauses() ? 'checked' : '' ?>> da</label><div class="acsm-hint">Implicit NU: Lucrat = ieșire − intrare minus pauza planificată. Dacă activezi, o absență reală mai mare decât pragul se scade în locul pauzei planificate (nu ambele).</div></div>
                 <div class="field"><label>Notificări întârziere</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_late" value="1" <?= Settings::notifyLate() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La fiecare întârziere (peste toleranță) se trimite o notificare în sistemul Bitrix către angajat și către șefii departamentului, o singură dată pe zi.</div></div>
             </div>
             <div class="acsm-days" style="margin:8px 0 14px;">

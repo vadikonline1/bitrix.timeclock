@@ -50,6 +50,11 @@ class Settings
         return self::getInt('TOLERANCE_MINUTES', 10);
     }
 
+    public static function deductRecordedPauses(): bool
+    {
+        return self::get('DEDUCT_RECORDED_PAUSES', 'N') === 'Y';
+    }
+
     public static function notifyLate(): bool
     {
         return self::get('NOTIFY_LATE', 'N') === 'Y';

@@ -85,16 +85,18 @@ class CalculationEngine
         // Worked = last out - first in (actual times, no clipping to the shift).
         $presence = max(0, $outMinutes - $inMinutes);
 
-        // Breaks are deducted once: the recorded long absences when they exist,
-        // otherwise the planned unpaid break. Never both at the same time.
+        // Default: only the planned unpaid break is deducted. Long real absences
+        // are deducted only when the portal explicitly asks for it, because a
+        // lunch outside the building must not erase a full working day.
         $recordedGaps = $this->recordedGaps($events, $pauseThreshold);
         $plannedUnpaid = $breakPaid ? 0 : $breakMinutes;
-        $deduction = max($plannedUnpaid, $recordedGaps);
+        $deductRecorded = (bool) ($schedule['deduct_recorded_pauses'] ?? false);
+        $deduction = $deductRecorded ? max($plannedUnpaid, $recordedGaps) : $plannedUnpaid;
 
         $worked = max(0, $presence - $deduction);
         if (! $isWorkday) {
             $worked = $presence; // weekend work: no planned break to deduct
-            $deduction = $recordedGaps;
+            $deduction = $deductRecorded ? $recordedGaps : 0;
         }
 
         $lateMinutes = max(0, $inMinutes - $start);

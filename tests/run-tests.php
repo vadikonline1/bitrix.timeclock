@@ -11,6 +11,7 @@ namespace Bitrix\Timeclock {
         public static function breakPaid(): bool { return false; }
         public static function toleranceMinutes(): int { return 10; }
         public static function pauseThresholdMinutes(): int { return 30; }
+        public static function deductRecordedPauses(): bool { return false; }
         public static function workDays(): array { return [1, 2, 3, 4, 5]; }
     }
 }
@@ -83,14 +84,24 @@ $officeDay = $engine->calculate([
 $assert($officeDay['worked_minutes'] === 484, 'mid-day 30m gap is not a long break');
 $assert($officeDay['status'] === 'on_time', '09:00-18:02 is on time');
 
-// A real long absence replaces the planned break, it is never deducted twice.
+// Default: a long lunch does not eat the day, only the planned break counts.
 $longLunch = $engine->calculate([
     ['event_time' => '09:00', 'direction' => 'in'],
     ['event_time' => '12:00', 'direction' => 'out'],
     ['event_time' => '14:00', 'direction' => 'in'],
     ['event_time' => '18:00', 'direction' => 'out'],
 ], $s9to18, true);
-$assert($longLunch['worked_minutes'] === 420, '2h absence is deducted once');
+$assert($longLunch['worked_minutes'] === 480, 'long lunch ignored by default');
+
+$gapsOn = $s9to18;
+$gapsOn['deduct_recorded_pauses'] = true;
+$gapsDay = $engine->calculate([
+    ['event_time' => '09:00', 'direction' => 'in'],
+    ['event_time' => '12:00', 'direction' => 'out'],
+    ['event_time' => '14:00', 'direction' => 'in'],
+    ['event_time' => '18:00', 'direction' => 'out'],
+], $gapsOn, true);
+$assert($gapsDay['worked_minutes'] === 420, '2h absence is deducted when enabled');
 
 $paid = $s9to18;
 $paid['break_paid'] = true;
