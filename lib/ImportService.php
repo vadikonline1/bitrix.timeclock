@@ -486,7 +486,7 @@ class ImportService
             $connection = Application::getConnection();
             $helper = $connection->getSqlHelper();
             $value = $connection->queryScalar(
-                'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''.$helper->forSql($name).'\') LIMIT 1'
+                'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''.$helper->forSql($name).'\')'
             );
 
             return $this->departmentCache[$name] = $value ? (int) $value : null;

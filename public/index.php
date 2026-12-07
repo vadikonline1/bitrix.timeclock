@@ -125,7 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     $dupSql = $conn->getSqlHelper();
                     $duplicate = $conn->queryScalar(
                         'SELECT ID FROM b_bitrix_timeclock_remote WHERE EMPLOYEE_ID = '.(int) $employee['ID']
-                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."' LIMIT 1"
+                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."'"
                     );
                     if ($duplicate) {
                         throw new RuntimeException('Există deja o declarație pentru această zi. Una singură pe zi este permisă.');
@@ -133,6 +133,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     $sql = $conn->getSqlHelper();
                     $clientName = trim((string) ($_POST['client_name'] ?? ''));
                     $comment = trim((string) ($_POST['comment'] ?? ''));
+
+                    if ($clientName === '') {
+                        throw new RuntimeException('Completați numele clientului.');
+                    }
 
                     $remoteValues = [
                         (int) $employee['ID'],
@@ -204,11 +208,15 @@ $newId = (int) $conn->getInsertedId();
                     $clientName = trim((string) ($_POST['client_name'] ?? ''));
                     $comment = trim((string) ($_POST['comment'] ?? ''));
 
+                    if ($clientName === '') {
+                        throw new RuntimeException('Completați numele clientului.');
+                    }
+
                     $updateConn = \Bitrix\Main\Application::getConnection();
                     $dupSql = $updateConn->getSqlHelper();
                     $duplicate = $updateConn->queryScalar(
                         'SELECT ID FROM b_bitrix_timeclock_remote WHERE EMPLOYEE_ID = '.(int) $entry['EMPLOYEE_ID']
-                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."' AND ID <> ".(int) $entry['ID'].' LIMIT 1'
+                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."' AND ID <> ".(int) $entry['ID'].''
                     );
                     if ($duplicate) {
                         throw new RuntimeException('Există deja o declarație pentru această zi. Una singură pe zi este permisă.');

@@ -588,7 +588,7 @@ class LateNotifier
                     $connection = Application::getConnection();
                     $value = $connection->queryScalar(
                         'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''
-                        .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\') LIMIT 1'
+                        .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\')'
                     );
                     if ($value) {
                         $heads = self::headsOf([(int) $value]);

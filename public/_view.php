@@ -183,12 +183,13 @@ $statusClass = static fn (string $status): string => match ($status) {
                             </select>
                         </label>
                     </div>
-                    <label>Client (opțional)<input type="text" name="client_name" placeholder="Denumirea companiei"></label>
+                    <label>Client<input type="text" name="client_name" placeholder="Denumirea companiei" required></label>
                     <label>Comentariu<textarea name="comment" rows="2"></textarea></label>
                     <button class="tcp-btn primary" type="submit">Trimite declarația</button>
                 </form>
             </dialog>
 
+            <?php if ($allRemotes !== []): ?>
             <div class="tcp-card">
                 <h2>Declarațiile mele (<?= count($allRemotes) ?>)</h2>
                 <div class="tcp-tablewrap">
@@ -235,7 +236,7 @@ $statusClass = static fn (string $status): string => match ($status) {
                                                 </select>
                                             </label>
                                         </div>
-                                        <label>Client (opțional)<input type="text" name="client_name" value="<?= htmlspecialchars((string) ($entry['CLIENT_NAME'] ?? '')) ?>"></label>
+                                        <label>Client<input type="text" name="client_name" value="<?= htmlspecialchars((string) ($entry['CLIENT_NAME'] ?? '')) ?>" required></label>
                                         <label>Comentariu<textarea name="comment" rows="2"><?= htmlspecialchars((string) ($entry['COMMENT'] ?? '')) ?></textarea></label>
                                         <div class="tcp-row">
                                             <button class="tcp-btn primary sm" type="submit">Salvează</button>
@@ -252,6 +253,8 @@ $statusClass = static fn (string $status): string => match ($status) {
                     </table>
                 </div>
             </div>
+
+            <?php endif; ?>
 
             <div class="tcp-card" style="<?= $view === 'calendar' ? 'display:none' : '' ?>">
                 <h2>Detaliul zilelor</h2>
