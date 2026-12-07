@@ -7,7 +7,29 @@ exports. Same layout and conventions as `bitrix.inventar`.
 - **Class:** `bitrix_timeclock` (`install/index.php`)
 - **Namespace:** `Bitrix\Timeclock`
 - **Tables:** `b_bitrix_timeclock_*`
-- **Version:** 1.0.0
+- **Version:** 1.1.0
+
+## Calculation model (single source of truth)
+
+`ScheduleService` decides the active schedule for every employee-day:
+
+- custom schedule (versioned by `VALID_FROM`/`VALID_TO`) only when the employee has
+  `USE_CUSTOM_SCHEDULE = 'Y'`, otherwise the company default (09:00–18:00, 60m break, 8h norm);
+- the row valid **on that date** is used, so changing a schedule never rewrites history.
+
+`CalculationEngine` then computes:
+
+| Term | Formula |
+|---|---|
+| presence | last out − max(first in, schedule start) |
+| breaks | recorded gaps above the pause threshold, else the planned unpaid break (never both) |
+| effective worked | presence − breaks |
+| norm | `required_minutes` = schedule span − unpaid break |
+| balance | effective worked − norm |
+
+Status: short hours → *Plecare devreme*; late arrival with full hours → *Întrâziere*;
+over norm → *Ore suplimentare*; otherwise *La timp*. Arriving before the shift start is
+reported separately and never creates overtime by itself.
 
 ## Structure
 
