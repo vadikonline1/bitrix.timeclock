@@ -350,7 +350,7 @@ class ImportService
             (int) $row['EMPLOYEE_ID'],
             VacationService::normalizeDate((string) $row['EVENT_DATE']),
             substr((string) $row['EVENT_TIME'], 0, 5),
-            (string) ($row['DOOR'] ?? ''),
+            trim(preg_replace('/\s*\(\d+\)\s*$/u', '', (string) ($row['DOOR'] ?? '')) ?? ''),
             $row['DIRECTION'],
         ]);
     }

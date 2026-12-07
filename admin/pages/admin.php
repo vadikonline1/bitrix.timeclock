@@ -697,7 +697,7 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <button class="acsm-btn primary" type="submit">Importă fișierul</button>
             </form>
             <div class="acsm-notice">
-                Importul este idempotent: evenimentele identice (angajat, dată, oră, ușă, direcție) sunt ignorate.
+                Acceptă ambele exporturi ACS: „All cardholders passes” și „Журнал событий входа-выхода” (cu coloanele приход/уход). Importul este idempotent: evenimentele identice (angajat, dată, oră, ușă, direcție) sunt ignorate.
                 Celulele combinate (dată, departament, nume) sunt reconstructe automat, iar pontajul perioadei este recalculat după import.
             </div>
         </div>
