@@ -274,11 +274,18 @@ class LateNotifier
         }
 
         $lines[] = 'user='.$userId.' employee='.($employee ? (int) $employee['ID'] : 'none');
+        if ($userId > 0) {
+            $lines[] = 'uf_head_orm='.self::supervisorId($userId);
+            $lines[] = 'uf_head_sql='.self::supervisorIdSql($userId);
+        }
+
         if ($employee) {
             $lines[] = 'acs_department='.($employee['ACS_DEPARTMENT'] ?? '').' dept_id='.(int) ($employee['DEPARTMENT_ID'] ?? 0);
             $managers = self::managerUserIdsFor($employee);
             $lines[] = 'managers=['.implode(',', $managers).']';
         }
+
+        $lines[] = 'base_url='.(self::baseUrl() !== '' ? self::baseUrl() : '(relative)');
 
         return ['ok' => true, 'report' => implode("\n", $lines)];
     }
@@ -293,9 +300,6 @@ class LateNotifier
         }
 
         $base = self::baseUrl();
-        if ($base === '') {
-            return '';
-        }
 
         try {
             $signer = new \Bitrix\Main\Security\Sign\Signer;
@@ -304,6 +308,8 @@ class LateNotifier
             return '';
         }
 
+        // Relative when the host cannot be determined: Bitrix resolves it
+        // against the portal address.
         return $base.'/timeclock/index.php?tcp_rt='.$decision.'&id='.$entryId.'&uid='.$userId.'&sig='.urlencode($signature);
     }
 
@@ -318,8 +324,27 @@ class LateNotifier
 
             return ($server->isHttps() ? 'https' : 'http').'://'.$host;
         } catch (\Throwable) {
-            return '';
         }
+
+        try {
+            $site = false;
+            foreach (\CSite::GetList('sort', 'asc', ['ACTIVE' => 'Y']) as $row) {
+                if ((string) ($row['SERVER_NAME'] ?? '') !== '') {
+                    $site = $row;
+                    break;
+                }
+            }
+
+            if ($site) {
+                $dir = rtrim((string) ($site['DIR'] ?? '/'), '/');
+
+                return ($site['DEF'] === 'Y' && isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
+                    .'://'.$site['SERVER_NAME'].$dir;
+            }
+        } catch (\Throwable) {
+        }
+
+        return '';
     }
 
     public static function lastLog(): string
@@ -448,7 +473,22 @@ class LateNotifier
                 'limit' => 1,
             ])->fetch();
 
-            return (int) ($row['UF_HEAD'] ?? 0);
+            $supervisor = (int) ($row['UF_HEAD'] ?? 0);
+            if ($supervisor > 0) {
+                return $supervisor;
+            }
+        } catch (\Throwable) {
+        }
+
+        return self::supervisorIdSql($userId);
+    }
+
+    private static function supervisorIdSql(int $userId): int
+    {
+        try {
+            return (int) Application::getConnection()->queryScalar(
+                'SELECT UF_HEAD FROM b_uts_user WHERE VALUE_ID = '.(int) $userId
+            );
         } catch (\Throwable) {
             return 0;
         }
