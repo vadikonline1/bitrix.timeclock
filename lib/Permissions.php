@@ -12,7 +12,7 @@ class Permissions
     public const ACCESS_SETTINGS = 'settings';
     public const ACCESS_VIEWER = 'viewer';
 
-    private static ?array $accessCache = null;
+    private static ?string $accessCache = null;
 
     public static function user(): ?\CUser
     {
