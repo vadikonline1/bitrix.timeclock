@@ -86,7 +86,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                         .implode(', ', $quoted).')'
                     );
 
-(new Calculator)->recalculateRange($date, $date, [(int) $employee['ID']]);
+$newId = (int) $conn->getInsertedId();
+                    (new Calculator)->recalculateRange($date, $date, [(int) $employee['ID']]);
+                    try {
+                        \Bitrix\Timeclock\LateNotifier::remoteSubmitted([
+                            'ID' => $newId,
+                            'EMPLOYEE_ID' => (int) $employee['ID'],
+                            'REMOTE_DATE' => $date,
+                            'TYPE' => $type,
+                            'CLIENT_NAME' => $clientName,
+                        ]);
+                    } catch (\Throwable) {
+                        // Notification must never break the declaration.
+                    }
                     $messages[] = 'Declarația a fost înregistrată și așteaptă confirmarea managerului.';
                     break;
 
@@ -123,6 +135,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     );
 
                     (new Calculator)->recalculateRange($entry['REMOTE_DATE'], $entry['REMOTE_DATE'], [(int) $entry['EMPLOYEE_ID']]);
+                    try {
+                        \Bitrix\Timeclock\LateNotifier::remoteDecision($entry, $decision);
+                    } catch (\Throwable) {
+                        // Notification must never break the decision.
+                    }
                     $messages[] = $decision === 'approved' ? 'Declarația a fost aprobată.' : 'Declarația a fost respinsă.';
                     break;
 

@@ -342,6 +342,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         'VACATION_TO_PROPERTY' => trim((string) ($_POST['vacation_to_property'] ?? '')),
                         'RETENTION_MONTHS' => max(1, (int) ($_POST['retention_months'] ?? 12)),
                         'NOTIFY_LATE' => ! empty($_POST['notify_late']) ? 'Y' : 'N',
+                        'NOTIFY_REMOTE' => ! empty($_POST['notify_remote']) ? 'Y' : 'N',
                         'DEDUCT_RECORDED_PAUSES' => ! empty($_POST['deduct_recorded_pauses']) ? 'Y' : 'N',
                     ]);
 
@@ -349,6 +350,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         try {
                             \Bitrix\Timeclock\LateNotifier::run(date('Y-m-d'), date('Y-m-d'));
                         } catch (\Throwable) {
+                        }
+                    }
+
+                    if (! empty($_POST['notify_test'])) {
+                        try {
+                            $testResult = \Bitrix\Timeclock\LateNotifier::test((int) $USER->GetID());
+                            $_SESSION['ACSM_NOTIFY_TEST'] = ($testResult['ok'] ? 'Livrat' : 'NELIVRAT').' — '.$testResult['report'];
+                        } catch (\Throwable $notifyException) {
+                            $_SESSION['ACSM_NOTIFY_TEST'] = 'Eroare: '.$notifyException->getMessage();
                         }
                     }
 
@@ -1067,7 +1077,9 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <div class="field"><label>Toleranță întârziere (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"><div class="acsm-hint">Sosirea până la start + toleranță nu se consideră întârziere. Peste acest prag statusul devine „Întârziere”.</div></div>
                 <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"><div class="acsm-hint">Se folosește doar dacă opțiunea de mai jos e activă: o absență reală dintre ieșire și reintrare mai mare decât acest prag este tratată ca pauză.</div></div>
                 <div class="field"><label>Scade pauzele lungi din Lucrat</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="deduct_recorded_pauses" value="1" <?= Settings::deductRecordedPauses() ? 'checked' : '' ?>> da</label><div class="acsm-hint">Implicit NU: Lucrat = ieșire − intrare minus pauza planificată. Dacă activezi, o absență reală mai mare decât pragul se scade în locul pauzei planificate (nu ambele).</div></div>
-                <div class="field"><label>Notificări întârziere</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_late" value="1" <?= Settings::notifyLate() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La fiecare întârziere (peste toleranță) se trimite o notificare în sistemul Bitrix către angajat și către șefii departamentului, o singură dată pe zi.</div></div>
+                <div class="field"><label>Notificări întârziere</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_late" value="1" <?= Settings::notifyLate() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La fiecare întârziere (peste toleranță) se trimite o notificare în sistemul Bitrix către angajat și către șefii departamentului, o singură dată pe zi. Se folosesc notificările IM (cu push mobil) și evenimentul Pull pentru interfața deschisă.</div></div>
+                <div class="field"><label>Notificări declarații remote / deplasare</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_remote" value="1" <?= Settings::notifyRemote() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La depunerea unei declarații se notifică șefii departamentului; la aprobare/respingere se notifică angajatul.</div></div>
+                <div class="field"><label>Test notificări</label><button class="acsm-btn" type="submit" name="notify_test" value="1">Trimite notificare de test</button><?php if (! empty($_SESSION['ACSM_NOTIFY_TEST'])): ?><div class="acsm-hint"><?= acsm_h((string) $_SESSION['ACSM_NOTIFY_TEST']) ?></div><?php unset($_SESSION['ACSM_NOTIFY_TEST']); ?><?php endif; ?><div class="acsm-hint">Trimite o notificare contului tău și afișează rezultatul livrării (IM / Pull).</div></div>
             </div>
             <div class="acsm-days" style="margin:8px 0 14px;">
                 <?php foreach ($dayNames as $value => $label): ?>

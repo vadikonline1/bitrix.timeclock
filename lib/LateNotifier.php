@@ -43,7 +43,7 @@ class LateNotifier
         $rows = $connection->query(
             'SELECT ID, EMPLOYEE_ID, SESSION_DATE, FIRST_IN, EXPECTED_MINUTES, DELTA_MINUTES'
             .' FROM b_bitrix_timeclock_session'
-            ." WHERE STATUS = 'late' AND NOTIFY_SENT <> 'Y'"
+            ." WHERE STATUS IN ('late', 'late_recovered') AND NOTIFY_SENT <> 'Y'"
             ." AND SESSION_DATE >= '".$helper->forSql($from)."'"
             ." AND SESSION_DATE <= '".$helper->forSql($to)."'"
             .' ORDER BY SESSION_DATE ASC, ID ASC'
@@ -89,7 +89,7 @@ class LateNotifier
 
             $delivered = false;
             foreach ($recipients as $userId) {
-                if (self::notify($userId, $message, (int) $row['ID'])) {
+                if (self::notifyUser($userId, 'Întârziere', $message, 'TIMECLOCK|LATE|'.(int) $row['ID'])) {
                     $delivered = true;
                 }
             }
@@ -110,30 +110,174 @@ class LateNotifier
         return $sent;
     }
 
-    private static function notify(int $userId, string $message, int $sessionId): bool
+    /**
+     * Portal notification through the standard IM notification service (which
+     * also drives mobile push) plus a live Pull event, so an open interface
+     * hears about it without reloading.
+     */
+    public static function notifyUser(int $userId, string $title, string $message, string $tag): bool
     {
         if ($userId <= 0) {
             return false;
         }
 
+        $delivered = false;
+
         try {
-            if (class_exists('CIMNotify')) {
+            if (Loader::includeModule('im') && class_exists('\CIMNotify')) {
                 $result = \CIMNotify::Add([
                     'TO_USER_ID' => $userId,
                     'FROM_USER_ID' => 0,
                     'NOTIFY_TYPE' => defined('IM_NOTIFY_SYSTEM') ? IM_NOTIFY_SYSTEM : 4,
                     'NOTIFY_MODULE' => 'bitrix.timeclock',
-                    'NOTIFY_TAG' => 'TIMECLOCK|LATE|'.$sessionId,
+                    'NOTIFY_TAG' => $tag,
+                    'NOTIFY_TITLE' => $title,
                     'NOTIFY_MESSAGE' => $message,
                     'NOTIFY_MESSAGE_OUT' => $message,
                 ]);
 
-                return (int) $result > 0;
+                if (is_numeric($result) && (int) $result > 0) {
+                    $delivered = true;
+                }
+                self::log('im', $userId, (is_scalar($result) ? (string) $result : gettype($result)));
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $exception) {
+            self::log('im-error', $userId, $exception->getMessage());
         }
 
-        return false;
+        try {
+            if (Loader::includeModule('pull') && class_exists('\CPullStack')) {
+                \CPullStack::AddByUser($userId, [
+                    'module_id' => 'bitrix.timeclock',
+                    'command' => 'timeclock_notify',
+                    'params' => [
+                        'title' => $title,
+                        'message' => $message,
+                        'tag' => $tag,
+                    ],
+                ]);
+            }
+            self::log('pull', $userId, 'sent');
+        } catch (\Throwable $exception) {
+            self::log('pull-error', $userId, $exception->getMessage());
+        }
+
+        return $delivered;
+    }
+
+    /**
+     * Employee submitted a remote / field-visit declaration: tell the
+     * department heads.
+     */
+    public static function remoteSubmitted(array $entry): void
+    {
+        if (! Settings::notifyRemote()) {
+            return;
+        }
+
+        $employee = self::employee((int) ($entry['EMPLOYEE_ID'] ?? 0));
+        if (! $employee) {
+            return;
+        }
+
+        $message = 'Declarație '.self::remoteType((string) ($entry['TYPE'] ?? ''))
+            .': '.$employee['CARD_HOLDER_NAME']
+            .' pentru '.self::formatDate((string) ($entry['REMOTE_DATE'] ?? ''))
+            .'. Așteaptă confirmarea managerului.';
+
+        foreach (self::managerUserIds((int) ($employee['DEPARTMENT_ID'] ?? 0)) as $managerId) {
+            self::notifyUser($managerId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE|'.(int) ($entry['ID'] ?? 0));
+        }
+    }
+
+    /**
+     * A declaration was approved or rejected: tell the employee.
+     */
+    public static function remoteDecision(array $entry, string $decision): void
+    {
+        if (! Settings::notifyRemote()) {
+            return;
+        }
+
+        $employee = self::employee((int) ($entry['EMPLOYEE_ID'] ?? 0));
+        $userId = (int) ($employee['BITRIX_USER_ID'] ?? 0);
+        if (! $employee || $userId <= 0) {
+            return;
+        }
+
+        $message = 'Declarația '.self::remoteType((string) ($entry['TYPE'] ?? ''))
+            .' pentru '.self::formatDate((string) ($entry['REMOTE_DATE'] ?? ''))
+            .' a fost '.($decision === 'approved' ? 'aprobată' : 'respinsă').'.';
+
+        self::notifyUser($userId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE-DECISION|'.(int) ($entry['ID'] ?? 0).'|'.$decision);
+    }
+
+    /**
+     * Sends a notification to the current user, so the delivery path can be
+     * verified from Settings.
+     *
+     * @return array{ok:bool,report:string}
+     */
+    public static function test(int $userId): array
+    {
+        $ok = self::notifyUser(
+            $userId,
+            'Test TimeClock',
+            'Notificare de test trimisă la '.date('d.m.Y H:i').'.',
+            'TIMECLOCK|TEST|'.time()
+        );
+
+        return [
+            'ok' => $ok,
+            'report' => self::lastLog(),
+        ];
+    }
+
+    public static function lastLog(): string
+    {
+        $log = (string) \Bitrix\Main\Config\Option::get('bitrix.timeclock', 'NOTIFY_LOG', '');
+
+        return $log;
+    }
+
+    private static function log(string $stage, int $userId, string $detail): void
+    {
+        try {
+            $entry = date('H:i:s').' '.$stage.' user='.$userId.' '.substr(preg_replace('/\s+/', ' ', $detail) ?? '', 0, 160);
+            $log = (string) \Bitrix\Main\Config\Option::get('bitrix.timeclock', 'NOTIFY_LOG', '');
+            $lines = array_values(array_filter(explode("\n", $log)));
+            $lines[] = $entry;
+            $lines = array_slice($lines, -5);
+            \Bitrix\Main\Config\Option::set('bitrix.timeclock', 'NOTIFY_LOG', implode("\n", $lines));
+        } catch (\Throwable) {
+        }
+    }
+
+    private static function employee(int $employeeId): ?array
+    {
+        if ($employeeId <= 0) {
+            return null;
+        }
+
+        $row = EmployeeTable::getList([
+            'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID'],
+            'filter' => ['=ID' => $employeeId],
+            'limit' => 1,
+        ])->fetch();
+
+        return $row ?: null;
+    }
+
+    private static function remoteType(string $type): string
+    {
+        return $type === 'field_visit' ? 'deplasare client' : 'remote';
+    }
+
+    private static function formatDate(string $date): string
+    {
+        $timestamp = strtotime($date);
+
+        return $timestamp === false ? $date : date('d.m.Y', $timestamp);
     }
 
     /**
