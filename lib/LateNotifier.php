@@ -294,7 +294,11 @@ class LateNotifier
         if ($userId > 0) {
             $lines[] = 'uf_head_orm='.self::supervisorId($userId);
             $lines[] = 'uf_head_sql='.self::supervisorIdSql($userId);
-            $lines[] = 'uf_department=['.implode(',', self::userDepartmentIds($userId)).']';
+            $departmentIds = self::userDepartmentIds($userId);
+        $lines[] = 'uf_department=['.implode(',', $departmentIds).']';
+        foreach ($departmentIds as $departmentId) {
+            $lines[] = 'dept '.$departmentId.': '.self::departmentDebug($departmentId);
+        }
         }
 
         if ($employee) {
@@ -303,6 +307,7 @@ class LateNotifier
             $lines[] = 'managers=['.implode(',', $managers).']';
         }
 
+        $lines[] = 'http_host='.(string) ($_SERVER['HTTP_HOST'] ?? '');
         $lines[] = 'base_url='.(self::baseUrl() !== '' ? self::baseUrl() : '(relative)');
 
         return ['ok' => true, 'report' => implode("\n", $lines)];
@@ -525,7 +530,9 @@ class LateNotifier
                 }
             }
 
-            $managerIds = self::headsOf($departmentIds);
+            $heads = self::headsOf($departmentIds);
+            // Only the first (nearest) supervisor is relevant.
+            $managerIds = $heads !== [] ? [$heads[0]] : [];
 
             if ($managerIds === [] && trim((string) ($employee['ACS_DEPARTMENT'] ?? '')) !== '') {
                 try {
@@ -535,7 +542,8 @@ class LateNotifier
                         .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\') LIMIT 1'
                     );
                     if ($value) {
-                        $managerIds = self::headsOf([(int) $value]);
+                        $heads = self::headsOf([(int) $value]);
+                        $managerIds = $heads !== [] ? [$heads[0]] : [];
                     }
                 } catch (\Throwable) {
                 }
@@ -597,6 +605,29 @@ class LateNotifier
         }
 
         return array_values(array_unique(array_filter(array_map('intval', $ids))));
+    }
+
+    private static function departmentDebug(int $departmentId): string
+    {
+        try {
+            $connection = Application::getConnection();
+            $row = $connection->query('SELECT * FROM b_intranet_department WHERE ID = '.(int) $departmentId)->fetch();
+            if (! $row) {
+                return 'row not found';
+            }
+
+            $parts = [];
+            foreach ($row as $key => $value) {
+                if (preg_match('/head|parent/i', (string) $key)) {
+                    $parts[] = $key.'='.(is_scalar($value) ? (string) $value : gettype($value));
+                }
+            }
+            $parts[] = 'columns='.implode(',', array_keys($row));
+
+            return implode(' ', $parts);
+        } catch (\Throwable $exception) {
+            return 'error: '.$exception->getMessage();
+        }
     }
 
     private static function supervisorIdSql(int $userId): int
