@@ -144,6 +144,14 @@ class LateNotifier
 
                 $result = \CIMNotify::Add($fields);
 
+                // If the confirmation notification is rejected, still deliver
+                // the text (with its links) as a plain system notification.
+                if ($buttons && (! is_numeric($result) || (int) $result <= 0)) {
+                    $fields['NOTIFY_TYPE'] = defined('IM_NOTIFY_SYSTEM') ? IM_NOTIFY_SYSTEM : 4;
+                    unset($fields['NOTIFY_BUTTONS']);
+                    $result = \CIMNotify::Add($fields);
+                }
+
                 if (is_numeric($result) && (int) $result > 0) {
                     $delivered = true;
                 }
@@ -305,6 +313,11 @@ class LateNotifier
             $lines[] = 'acs_department='.($employee['ACS_DEPARTMENT'] ?? '').' dept_id='.(int) ($employee['DEPARTMENT_ID'] ?? 0);
             $managers = self::managerUserIdsFor($employee);
             $lines[] = 'managers=['.implode(',', $managers).']';
+        }
+
+        if ($userId > 0) {
+            $lines[] = 'hr_nodes='.implode(',', self::hrNodeIds($userId));
+            $lines[] = 'hr_supervisor='.implode(',', self::hrSupervisors($userId));
         }
 
         $lines[] = 'http_host='.(string) ($_SERVER['HTTP_HOST'] ?? '');
@@ -495,21 +508,24 @@ class LateNotifier
     private static function managerUserIdsFor(array $employee): array
     {
         $userId = (int) ($employee['BITRIX_USER_ID'] ?? 0);
-
-        // The authoritative "Supervisor" of a user is the UF_HEAD user field,
-        // exactly what the profile shows under "Additional information".
         $managerIds = [];
 
+        // Bitrix24 HR company structure: the user's node and its HEAD member.
         if ($userId > 0) {
-            $supervisorId = self::supervisorId($userId);
-            if ($supervisorId > 0) {
-                $managerIds[] = $supervisorId;
-                self::log('supervisor', $userId, 'uf_head='.$supervisorId);
+            $managerIds = self::hrSupervisors($userId);
+            if ($managerIds !== []) {
+                self::log('hr-head', $userId, 'managers='.implode(',', $managerIds));
             }
         }
 
-        // Fallback to the intranet department head chain only when the profile
-        // has no supervisor assigned. Never broadcast to administrators.
+        if ($managerIds === []) {
+            $supervisor = $userId > 0 ? self::supervisorId($userId) : 0;
+            if ($supervisor > 0) {
+                $managerIds = [$supervisor];
+                self::log('supervisor', $userId, 'uf_head='.$supervisor);
+            }
+        }
+
         if ($managerIds === []) {
             $departmentIds = [];
             if ((int) ($employee['DEPARTMENT_ID'] ?? 0) > 0) {
@@ -520,19 +536,9 @@ class LateNotifier
                 foreach (self::userDepartmentIds($userId) as $departmentId) {
                     $departmentIds[] = (int) $departmentId;
                 }
-
-                try {
-                    if (Loader::includeModule('intranet') && class_exists('\CIntranetUtils')) {
-                        foreach ((array) \CIntranetUtils::GetUserDepartments($userId) as $departmentId) {
-                            $departmentIds[] = (int) $departmentId;
-                        }
-                    }
-                } catch (\Throwable) {
-                }
             }
 
             $heads = self::headsOf($departmentIds);
-            // Only the first (nearest) supervisor is relevant.
             $managerIds = $heads !== [] ? [$heads[0]] : [];
 
             if ($managerIds === [] && trim((string) ($employee['ACS_DEPARTMENT'] ?? '')) !== '') {
@@ -554,6 +560,151 @@ class LateNotifier
         }
 
         return array_values(array_unique(array_filter($managerIds)));
+    }
+
+    /**
+     * Supervisors from the Bitrix24 HR company structure: nodes the user is a
+     * member of, nearest HEAD (not deputy) member, walking up the parent chain.
+     *
+     * @return array<int>
+     */
+    private static function hrSupervisors(int $userId): array
+    {
+        $connection = Application::getConnection();
+
+        try {
+            $rows = $connection->query(
+                'SELECT DISTINCT NODE_ID FROM b_hr_structure_node_member WHERE ENTITY_ID = '.(int) $userId
+            )->fetchAll();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        foreach ($rows as $row) {
+            $nodeId = (int) ($row['NODE_ID'] ?? 0);
+            $guard = 0;
+
+            while ($nodeId > 0 && $guard++ < 10) {
+                $head = self::hrNodeHead($nodeId, $userId);
+                if ($head > 0) {
+                    return [$head];
+                }
+
+                try {
+                    $node = $connection->query(
+                        'SELECT PARENT_ID FROM b_hr_structure_node WHERE ID = '.(int) $nodeId
+                    )->fetch();
+                } catch (\Throwable) {
+                    break;
+                }
+
+                $nodeId = $node ? (int) ($node['PARENT_ID'] ?? 0) : 0;
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * HR structure nodes the user belongs to.
+     *
+     * @return array<int>
+     */
+    private static function hrNodeIds(int $userId): array
+    {
+        try {
+            $rows = Application::getConnection()->query(
+                'SELECT DISTINCT NODE_ID FROM b_hr_structure_node_member WHERE ENTITY_ID = '.(int) $userId
+            )->fetchAll();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_values(array_unique(array_map(static fn ($row) => (int) $row['NODE_ID'], $rows ?: [])));
+    }
+
+    /**
+     * HEAD member (Supervisor) of one HR structure node.
+     */
+    private static function hrNodeHead(int $nodeId, int $excludeUserId): int
+    {
+        try {
+            $members = Application::getConnection()->query(
+                'SELECT * FROM b_hr_structure_node_member WHERE NODE_ID = '.(int) $nodeId
+            )->fetchAll();
+        } catch (\Throwable) {
+            return 0;
+        }
+
+        foreach ($members as $member) {
+            $memberUserId = (int) ($member['ENTITY_ID'] ?? 0);
+            if ($memberUserId <= 0 || $memberUserId === $excludeUserId) {
+                continue;
+            }
+
+            if (self::memberIsHead($member)) {
+                return $memberUserId;
+            }
+        }
+
+        return 0;
+    }
+
+    private static function memberIsHead(array $member): bool
+    {
+        $candidates = [];
+
+        foreach (['ROLE', 'ROLE_ID', 'ROLE_NAME', 'ROLE_CODE'] as $key) {
+            if (isset($member[$key])) {
+                $candidates[] = (string) $member[$key];
+            }
+        }
+
+        $memberId = (int) ($member['ID'] ?? 0);
+        if ($memberId > 0) {
+            try {
+                $links = Application::getConnection()->query(
+                    'SELECT * FROM b_hr_structure_node_member_role WHERE MEMBER_ID = '.(int) $memberId
+                )->fetchAll();
+            } catch (\Throwable) {
+                $links = [];
+            }
+
+            foreach ($links as $link) {
+                $roleId = (int) ($link['ROLE_ID'] ?? 0);
+                if ($roleId <= 0) {
+                    continue;
+                }
+
+                try {
+                    $role = Application::getConnection()->query(
+                        'SELECT * FROM b_hr_structure_role WHERE ID = '.(int) $roleId
+                    )->fetch();
+                } catch (\Throwable) {
+                    $role = null;
+                }
+
+                if ($role) {
+                    foreach (['NAME', 'CODE', 'XML_ID', 'TITLE'] as $key) {
+                        if (isset($role[$key])) {
+                            $candidates[] = (string) $role[$key];
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ($candidates as $candidate) {
+            $name = strtoupper(trim($candidate));
+            if ($name === '') {
+                continue;
+            }
+            if ((str_contains($name, 'HEAD') || str_contains($name, 'SUPERVISOR')) && ! str_contains($name, 'DEPUTY')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -623,9 +774,14 @@ class LateNotifier
                 foreach ($rows as $row) {
                     $pair = [];
                     foreach ($row as $key => $value) {
-                        if (is_scalar($value) && in_array((string) $key, ['ID', 'NODE_ID', 'ENTITY_ID', 'ENTITY_TYPE', 'ROLE', 'PARENT_ID', 'NAME', 'DEPARTMENT_ID', 'TYPE', 'USER_ID'], true)) {
-                            $pair[] = $key.'='.(string) $value;
+                        if (! is_scalar($value)) {
+                            continue;
                         }
+                        $text = (string) $value;
+                        if (strlen($text) > 40) {
+                            $text = substr($text, 0, 40).'...';
+                        }
+                        $pair[] = $key.'='.$text;
                     }
                     $out[] = '{'.implode(',', $pair).'}';
                 }
@@ -640,7 +796,9 @@ class LateNotifier
         $parts[] = 'node'.$departmentId.': '.$dump('SELECT * FROM b_hr_structure_node WHERE ID = '.(int) $departmentId, 1);
         $parts[] = 'rel: '.$dump('SELECT * FROM b_hr_structure_node_relation');
         $parts[] = 'members: '.$dump('SELECT * FROM b_hr_structure_node_member');
-        $parts[] = 'roles: '.$dump('SELECT * FROM b_hr_structure_node_member_role');
+        $parts[] = 'member_roles: '.$dump('SELECT * FROM b_hr_structure_node_member_role');
+        $parts[] = 'role_dict: '.$dump('SELECT * FROM b_hr_structure_role');
+        $parts[] = 'node_roles: '.$dump('SELECT * FROM b_hr_structure_node_role');
 
         return implode(' | ', $parts);
     }
