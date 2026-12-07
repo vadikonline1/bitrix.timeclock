@@ -24,7 +24,7 @@ $canGoNext = $month < $currentMonth;
 $fmt = static fn (int $minutes): string => sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
 $fmtSigned = static fn (int $minutes): string => ($minutes > 0 ? '+' : ($minutes < 0 ? '−' : '')).sprintf('%dh %02dm', intdiv(abs($minutes), 60), abs($minutes) % 60);
 $statusClass = static fn (string $status): string => match ($status) {
-    'on_time' => 'green', 'late' => 'amber', 'early_leave' => 'orange', 'overtime' => 'blue',
+    'on_time' => 'green', 'late' => 'amber', 'late_recovered' => 'amber', 'early_leave' => 'orange', 'overtime' => 'blue',
     'absent' => 'red', 'incomplete' => 'gray', 'remote' => 'violet', 'field_visit' => 'teal', 'vacation' => 'pink', default => 'gray',
 };
 ?>

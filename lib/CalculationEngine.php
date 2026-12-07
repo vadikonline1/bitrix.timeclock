@@ -112,7 +112,9 @@ class CalculationEngine
                 ? 'late'
                 : 'early_leave';
         } elseif ($lateMinutes > $tolerance) {
-            $status = 'late';
+            // Arrived late but stayed long enough: the missing minutes were
+            // recovered by leaving later, so this is not a plain lateness.
+            $status = $worked >= $required ? 'late_recovered' : 'late';
         } elseif ($worked > $required + $tolerance) {
             $status = 'overtime';
         }
@@ -195,6 +197,7 @@ class CalculationEngine
         return match ($status) {
             'on_time' => 'La timp',
             'late' => 'Întârziere',
+            'late_recovered' => 'Întârziere + Recuperat',
             'early_leave' => 'Plecare devreme',
             'overtime' => 'Ore suplimentare',
             'absent' => 'Absent',
@@ -211,6 +214,7 @@ class CalculationEngine
         return match ($status) {
             'on_time' => '#12805c',
             'late' => '#b7791f',
+            'late_recovered' => '#8a6d1f',
             'early_leave' => '#c05621',
             'overtime' => '#2b6cb0',
             'absent' => '#c53030',

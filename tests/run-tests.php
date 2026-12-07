@@ -61,12 +61,12 @@ $assert($earlyArrival['worked_minutes'] === 490, 'pre-shift minutes count as wor
 $assert($earlyArrival['early_arrival_minutes'] === 10, 'early arrival is reported separately');
 $assert($earlyArrival['status'] === 'on_time', 'early arrival is not overtime');
 
-// Late arrival, long stay: still late but hours complete.
+// Late arrival, long stay: late but the hours are recovered.
 $late = $engine->calculate([
     ['event_time' => '08:25', 'direction' => 'in'],
     ['event_time' => '17:25', 'direction' => 'out'],
 ], $s8to17, true);
-$assert($late['status'] === 'late', '08:25 arrival is late');
+$assert($late['status'] === 'late_recovered', '08:25 arrival is late but recovered');
 $assert($late['worked_minutes'] === 480, 'leaving the same delay later gives 8h');
 
 // 09:00-18:00 default with one hour for lunch.

@@ -244,12 +244,14 @@ class ReportService
     {
         return match (self::lang()) {
             'ru' => match ($status) {
-                'on_time' => 'Вовремя', 'late' => 'Опоздание', 'early_leave' => 'Ранний уход',
+                'on_time' => 'Вовремя', 'late' => 'Опоздание', 'late_recovered' => 'Опоздание + отработано',
+                'early_leave' => 'Ранний уход',
                 'overtime' => 'Переработка', 'absent' => 'Отсутствие', 'incomplete' => 'Неполный',
                 'remote' => 'Удалённо', 'field_visit' => 'Выезд к клиенту', 'vacation' => 'Отпуск', default => $status,
             },
             'en' => match ($status) {
-                'on_time' => 'On time', 'late' => 'Late', 'early_leave' => 'Early leave',
+                'on_time' => 'On time', 'late' => 'Late', 'late_recovered' => 'Late + recovered',
+                'early_leave' => 'Early leave',
                 'overtime' => 'Overtime', 'absent' => 'Absent', 'incomplete' => 'Incomplete',
                 'remote' => 'Remote', 'field_visit' => 'Client visit', 'vacation' => 'Vacation', default => $status,
             },

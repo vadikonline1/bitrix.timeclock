@@ -136,7 +136,7 @@ function acsm_month(): string
 function acsm_status_badge(string $status): string
 {
     $colors = [
-        'on_time' => 'green', 'late' => 'amber', 'early_leave' => 'orange', 'overtime' => 'blue',
+        'on_time' => 'green', 'late' => 'amber', 'late_recovered' => 'amber', 'early_leave' => 'orange', 'overtime' => 'blue',
         'absent' => 'red', 'incomplete' => 'gray', 'remote' => 'violet', 'field_visit' => 'teal', 'vacation' => 'pink',
     ];
 
