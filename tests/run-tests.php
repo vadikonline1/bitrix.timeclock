@@ -56,6 +56,21 @@ $normal = $engine->calculate([
 $assert($normal['status'] === 'on_time', '08:58–18:02 is on time (mid-day gap ignored)');
 $assert($normal['worked_minutes'] === 544, 'worked minutes = last out - first in');
 
+// Early arrival + late departure must not be reported as an early leave.
+$earlyInLateOut = $engine->calculate([
+    ['event_time' => '07:51', 'direction' => 'in'],
+    ['event_time' => '18:04', 'direction' => 'out'],
+], ['start_time' => '08:00', 'required_minutes' => 540, 'tolerance_minutes' => 10], true);
+$assert($earlyInLateOut['delta_minutes'] === 73, '07:51-18:04 is +1h13m');
+$assert($earlyInLateOut['status'] === 'overtime', 'positive difference is not an early leave');
+
+$earlyInEarlyOut = $engine->calculate([
+    ['event_time' => '07:51', 'direction' => 'in'],
+    ['event_time' => '17:02', 'direction' => 'out'],
+], ['start_time' => '08:00', 'required_minutes' => 540, 'tolerance_minutes' => 10], true);
+$assert($earlyInEarlyOut['delta_minutes'] === 11, '07:51-17:02 is +11m');
+$assert($earlyInEarlyOut['status'] !== 'early_leave', 'slight overrun is not an early leave');
+
 $late = $engine->calculate([
     ['event_time' => '09:25', 'direction' => 'in'],
     ['event_time' => '18:25', 'direction' => 'out'],

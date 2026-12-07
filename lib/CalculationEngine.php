@@ -88,13 +88,15 @@ class CalculationEngine
             } else {
                 $start = $this->toMinutes($schedule['start_time']);
                 $tolerance = (int) $schedule['tolerance_minutes'];
-                $end = $start + $expected;
                 $inMinutes = $this->toMinutes($firstIn);
-                $outMinutes = $this->toMinutes($lastOut);
 
+                // Status must never contradict the difference column: "late" is about
+                // the arrival clock, but early leave / overtime are decided by the
+                // worked minutes, not by the departure clock. Otherwise a person who
+                // comes in early and leaves early can show "+13m" and "early leave".
                 if ($inMinutes > $start + $tolerance) {
                     $status = 'late';
-                } elseif ($outMinutes < $end - $tolerance) {
+                } elseif ($worked < $expected - $tolerance) {
                     $status = 'early_leave';
                 } elseif ($worked > $expected + $tolerance) {
                     $status = 'overtime';
