@@ -236,6 +236,39 @@ class LateNotifier
         ];
     }
 
+    /**
+     * Delivery environment check: modules, current user's employee link and the
+     * managers that would receive a declaration right now.
+     *
+     * @return array{ok:bool,report:string}
+     */
+    public static function diagnostics(int $userId): array
+    {
+        $lines = [];
+        $lines[] = 'im='.(Loader::includeModule('im') ? 'Y' : 'N');
+        $lines[] = 'pull='.(Loader::includeModule('pull') ? 'Y' : 'N');
+        $lines[] = 'CIMNotify='.(class_exists('\CIMNotify') ? 'Y' : 'N');
+        $lines[] = 'CPullStack='.(class_exists('\CPullStack') ? 'Y' : 'N');
+
+        $employee = null;
+        if ($userId > 0) {
+            $employee = EmployeeTable::getList([
+                'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID', 'ACS_DEPARTMENT'],
+                'filter' => ['=BITRIX_USER_ID' => $userId],
+                'limit' => 1,
+            ])->fetch() ?: null;
+        }
+
+        $lines[] = 'user='.$userId.' employee='.($employee ? (int) $employee['ID'] : 'none');
+        if ($employee) {
+            $lines[] = 'acs_department='.($employee['ACS_DEPARTMENT'] ?? '').' dept_id='.(int) ($employee['DEPARTMENT_ID'] ?? 0);
+            $managers = self::managerUserIdsFor($employee);
+            $lines[] = 'managers=['.implode(',', $managers).']';
+        }
+
+        return ['ok' => true, 'report' => implode("\n", $lines)];
+    }
+
     public static function lastLog(): string
     {
         $log = (string) \Bitrix\Main\Config\Option::get('bitrix.timeclock', 'NOTIFY_LOG', '');

@@ -353,6 +353,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         }
                     }
 
+                    if (! empty($_POST['notify_diag'])) {
+                        try {
+                            $diag = \Bitrix\Timeclock\LateNotifier::diagnostics((int) $USER->GetID());
+                            $_SESSION['ACSM_NOTIFY_TEST'] = $diag['report'];
+                        } catch (\Throwable $diagException) {
+                            $_SESSION['ACSM_NOTIFY_TEST'] = 'Eroare: '.$diagException->getMessage();
+                        }
+                    }
+
                     if (! empty($_POST['notify_test'])) {
                         try {
                             $testResult = \Bitrix\Timeclock\LateNotifier::test((int) $USER->GetID());
@@ -1079,7 +1088,7 @@ if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
                 <div class="field"><label>Scade pauzele lungi din Lucrat</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="deduct_recorded_pauses" value="1" <?= Settings::deductRecordedPauses() ? 'checked' : '' ?>> da</label><div class="acsm-hint">Implicit NU: Lucrat = ieșire − intrare minus pauza planificată. Dacă activezi, o absență reală mai mare decât pragul se scade în locul pauzei planificate (nu ambele).</div></div>
                 <div class="field"><label>Notificări întârziere</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_late" value="1" <?= Settings::notifyLate() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La fiecare întârziere (peste toleranță) se trimite o notificare în sistemul Bitrix către angajat și către șefii departamentului, o singură dată pe zi. Se folosesc notificările IM (cu push mobil) și evenimentul Pull pentru interfața deschisă.</div></div>
                 <div class="field"><label>Notificări declarații remote / deplasare</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="notify_remote" value="1" <?= Settings::notifyRemote() ? 'checked' : '' ?>> trimite</label><div class="acsm-hint">La depunerea unei declarații se notifică șefii departamentului; la aprobare/respingere se notifică angajatul.</div></div>
-                <div class="field"><label>Test notificări</label><button class="acsm-btn" type="submit" name="notify_test" value="1">Trimite notificare de test</button><?php if (! empty($_SESSION['ACSM_NOTIFY_TEST'])): ?><div class="acsm-hint"><?= acsm_h((string) $_SESSION['ACSM_NOTIFY_TEST']) ?></div><?php unset($_SESSION['ACSM_NOTIFY_TEST']); ?><?php endif; ?><div class="acsm-hint">Trimite o notificare contului tău și afișează rezultatul livrării (IM / Pull).</div><?php $notifyLog = \Bitrix\Timeclock\LateNotifier::lastLog(); ?><?php if ($notifyLog !== ''): ?><pre style="font-size:11px;white-space:pre-wrap;background:#f6f8fa;padding:6px;border-radius:4px;margin-top:6px;"><?= acsm_h($notifyLog) ?></pre><?php endif; ?></div>
+                <div class="field"><label>Test notificări</label><button class="acsm-btn" type="submit" name="notify_test" value="1">Trimite notificare de test</button> <button class="acsm-btn" type="submit" name="notify_diag" value="1">Diagnostic</button><?php if (! empty($_SESSION['ACSM_NOTIFY_TEST'])): ?><pre style="font-size:11px;white-space:pre-wrap;background:#fff8e1;padding:6px;border-radius:4px;margin-top:6px;"><?= acsm_h((string) $_SESSION['ACSM_NOTIFY_TEST']) ?></pre><?php unset($_SESSION['ACSM_NOTIFY_TEST']); ?><?php endif; ?><div class="acsm-hint">Trimite o notificare contului tău și afișează rezultatul livrării (IM / Pull).</div><?php $notifyLog = \Bitrix\Timeclock\LateNotifier::lastLog(); ?><?php if ($notifyLog !== ''): ?><pre style="font-size:11px;white-space:pre-wrap;background:#f6f8fa;padding:6px;border-radius:4px;margin-top:6px;"><?= acsm_h($notifyLog) ?></pre><?php endif; ?></div>
             </div>
             <div class="acsm-days" style="margin:8px 0 14px;">
                 <?php foreach ($dayNames as $value => $label): ?>
