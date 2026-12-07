@@ -42,8 +42,10 @@ if (! ($USER instanceof \CUser)) {
     die();
 }
 
-if (! Permissions::canManageSettings() && $APPLICATION->GetGroupRight('bitrix.timeclock') < 'R') {
-    $APPLICATION->AuthForm('Nu aveți acces la setările TimeClock ACSM.');
+// Administration is limited to portal administrators and the module's own
+// group (TimeClock ACSM); the module right alone is not enough.
+if (! Permissions::canManageSettings()) {
+    $APPLICATION->AuthForm('Nu aveți acces la administrarea TimeClock ACSM.');
     die();
 }
 

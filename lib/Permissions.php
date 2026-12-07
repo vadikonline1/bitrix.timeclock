@@ -88,9 +88,13 @@ class Permissions
         return self::accessLevel() === self::ACCESS_SETTINGS;
     }
 
+    /**
+     * Full company visibility is reserved for administrators and the module's
+     * settings group. A viewer only sees their own team.
+     */
     public static function canViewAll(): bool
     {
-        return in_array(self::accessLevel(), [self::ACCESS_SETTINGS, self::ACCESS_VIEWER], true);
+        return self::accessLevel() === self::ACCESS_SETTINGS;
     }
 
     /**
@@ -98,7 +102,7 @@ class Permissions
      */
     public static function visibleEmployeeIds(): ?array
     {
-        if (self::canViewAll()) {
+        if (self::canManageSettings()) {
             return null;
         }
 
@@ -118,20 +122,130 @@ class Permissions
             $employeeIds[] = (int) $own['ID'];
         }
 
-        $departmentIds = self::managerDepartmentIds();
+        // Subordinates from the HR company structure: the user's own members
+        // and everyone in the departments they supervise.
+        $nodes = self::hrSubtreeNodeIds(self::hrHeadNodeIds(self::userId()));
+        if ($nodes !== []) {
+            $userIds = self::hrUserIdsInNodes($nodes);
+            if ($userIds !== []) {
+                $rows = EmployeeTable::getList([
+                    'select' => ['ID'],
+                    'filter' => ['@BITRIX_USER_ID' => $userIds, '=ACTIVE' => 'Y'],
+                ])->fetchAll();
 
-        if ($departmentIds !== []) {
-            $rows = EmployeeTable::getList([
-                'select' => ['ID'],
-                'filter' => ['@DEPARTMENT_ID' => $departmentIds, '=ACTIVE' => 'Y'],
-            ])->fetchAll();
+                foreach ($rows as $row) {
+                    $employeeIds[] = (int) $row['ID'];
+                }
+            }
+        } else {
+            // Legacy intranet departments fallback.
+            $departmentIds = self::managerDepartmentIds();
+            if ($departmentIds !== []) {
+                $rows = EmployeeTable::getList([
+                    'select' => ['ID'],
+                    'filter' => ['@DEPARTMENT_ID' => $departmentIds, '=ACTIVE' => 'Y'],
+                ])->fetchAll();
 
-            foreach ($rows as $row) {
-                $employeeIds[] = (int) $row['ID'];
+                foreach ($rows as $row) {
+                    $employeeIds[] = (int) $row['ID'];
+                }
             }
         }
 
         return array_values(array_unique($employeeIds));
+    }
+
+    /**
+     * HR nodes where the user is HEAD or DEPUTY_HEAD.
+     *
+     * @return array<int>
+     */
+    public static function hrHeadNodeIds(int $userId): array
+    {
+        if ($userId <= 0) {
+            return [];
+        }
+
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+            $rows = $connection->query(
+                'SELECT DISTINCT m.NODE_ID, r.NAME FROM b_hr_structure_node_member m'
+                .' LEFT JOIN b_hr_structure_node_member_role mr ON mr.MEMBER_ID = m.ID'
+                .' LEFT JOIN b_hr_structure_role r ON r.ID = mr.ROLE_ID'
+                .' WHERE m.ENTITY_ID = '.(int) $userId
+            )->fetchAll();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $nodes = [];
+        foreach ($rows as $row) {
+            $role = strtoupper((string) ($row['NAME'] ?? ''));
+            if ((str_contains($role, 'HEAD') || str_contains($role, 'SUPERVISOR')) && ! str_contains($role, 'DEPUTY')) {
+                $nodes[] = (int) $row['NODE_ID'];
+            }
+        }
+
+        return array_values(array_unique($nodes));
+    }
+
+    /**
+     * @param  array<int>  $roots
+     * @return array<int>
+     */
+    public static function hrSubtreeNodeIds(array $roots): array
+    {
+        $roots = array_values(array_unique(array_filter($roots)));
+        if ($roots === []) {
+            return [];
+        }
+
+        $all = $roots;
+        $frontier = $roots;
+
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+
+            for ($depth = 0; $depth < 10 && $frontier !== []; $depth++) {
+                $rows = $connection->query(
+                    'SELECT ID FROM b_hr_structure_node WHERE PARENT_ID IN ('.implode(',', $frontier).')'
+                )->fetchAll();
+
+                $frontier = [];
+                foreach ($rows as $row) {
+                    $id = (int) $row['ID'];
+                    if (! in_array($id, $all, true)) {
+                        $all[] = $id;
+                        $frontier[] = $id;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $all;
+    }
+
+    /**
+     * @param  array<int>  $nodes
+     * @return array<int>
+     */
+    public static function hrUserIdsInNodes(array $nodes): array
+    {
+        if ($nodes === []) {
+            return [];
+        }
+
+        try {
+            $rows = \Bitrix\Main\Application::getConnection()->query(
+                'SELECT DISTINCT ENTITY_ID FROM b_hr_structure_node_member'
+                .' WHERE ENTITY_TYPE = \'USER\' AND NODE_ID IN ('.implode(',', array_map('intval', $nodes)).')'
+            )->fetchAll();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_values(array_unique(array_map(static fn ($row) => (int) $row['ENTITY_ID'], $rows ?: [])));
     }
 
     /**
@@ -217,7 +331,7 @@ class Permissions
 
     public static function isManager(): bool
     {
-        return self::managerDepartmentIds() !== [];
+        return self::hrHeadNodeIds(self::userId()) !== [] || self::managerDepartmentIds() !== [];
     }
 
     public static function accessLabel(string $level): string

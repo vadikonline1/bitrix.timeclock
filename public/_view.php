@@ -198,30 +198,34 @@ $statusClass = static fn (string $status): string => match ($status) {
                 <?php if ($allRemotes === []): ?>
                     <div class="tcp-empty">Nu există declarații în această lună.</div>
                 <?php else: ?>
-                    <ul class="tcp-list">
-                        <?php foreach ($allRemotes as $entry): ?>
-                            <li>
-                                <div>
-                                    <b><?= htmlspecialchars(date('d.m.Y', strtotime(ReportService::normalizeDate((string) $entry['REMOTE_DATE'])))) ?></b> · <?= $entry['TYPE'] === 'remote' ? 'Remote' : 'Deplasare client' ?>
-                                    <?php if ($entry['CLIENT_NAME']): ?><span class="tcp-muted"> · <?= htmlspecialchars($entry['CLIENT_NAME']) ?></span><?php endif; ?>
-                                    <?php if ($entry['COMMENT']): ?><div class="tcp-muted"><?= htmlspecialchars($entry['COMMENT']) ?></div><?php endif; ?>
-                                </div>
-                                <div class="tcp-row">
-                                    <span class="tcp-badge <?= $entry['STATUS'] === 'approved' ? 'green' : ($entry['STATUS'] === 'rejected' ? 'red' : 'amber') ?>">
-                                        <?= $entry['STATUS'] === 'approved' ? 'Aprobat' : ($entry['STATUS'] === 'rejected' ? 'Respins' : 'În așteptare') ?>
-                                    </span>
-                                    <?php if (in_array($entry['STATUS'], ['pending', 'rejected'], true)): ?>
-                                        <form method="post" onsubmit="return confirm('Ștergeți declarația?')">
-                                            <?= bitrix_sessid_post() ?>
-                                            <input type="hidden" name="tcp_action" value="remote_delete">
-                                            <input type="hidden" name="id" value="<?= (int) $entry['ID'] ?>">
-                                            <button class="tcp-btn danger sm" type="submit">Șterge</button>
-                                        </form>
-                                    <?php endif; ?>
-                                </div>
-                            </li>
-                        <?php endforeach; ?>
-                    </ul>
+                    <div class="tcp-tablewrap">
+                        <table class="tcp-table">
+                            <thead><tr><th>Data</th><th>Tip</th><th>Client / comentariu</th><th>Status</th><th></th></tr></thead>
+                            <tbody>
+                            <?php foreach ($allRemotes as $entry): ?>
+                                <tr>
+                                    <td><?= htmlspecialchars(date('d.m.Y', strtotime(ReportService::normalizeDate((string) $entry['REMOTE_DATE'])))) ?></td>
+                                    <td><?= $entry['TYPE'] === 'remote' ? 'Remote' : 'Deplasare client' ?></td>
+                                    <td>
+                                        <?php if ($entry['CLIENT_NAME']): ?><?= htmlspecialchars($entry['CLIENT_NAME']) ?><?php endif; ?>
+                                        <?php if ($entry['COMMENT']): ?><div class="tcp-muted"><?= htmlspecialchars($entry['COMMENT']) ?></div><?php endif; ?>
+                                    </td>
+                                    <td><span class="tcp-badge <?= $entry['STATUS'] === 'approved' ? 'green' : ($entry['STATUS'] === 'rejected' ? 'red' : 'amber') ?>"><?= $entry['STATUS'] === 'approved' ? 'Aprobat' : ($entry['STATUS'] === 'rejected' ? 'Respins' : 'În așteptare') ?></span></td>
+                                    <td>
+                                        <?php if (in_array($entry['STATUS'], ['pending', 'rejected'], true)): ?>
+                                            <form method="post" onsubmit="return confirm('Ștergeți declarația?')">
+                                                <?= bitrix_sessid_post() ?>
+                                                <input type="hidden" name="tcp_action" value="remote_delete">
+                                                <input type="hidden" name="id" value="<?= (int) $entry['ID'] ?>">
+                                                <button class="tcp-btn danger sm" type="submit">Șterge</button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
                 <?php endif; ?>
             </dialog>
 
