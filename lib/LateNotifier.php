@@ -340,12 +340,13 @@ class LateNotifier
     {
         try {
             $server = Application::getInstance()->getContext()->getServer();
-            $host = (string) $server->getHttpHost();
-            if ($host === '') {
-                return '';
-            }
+            $host = (string) ($_SERVER['HTTP_HOST'] ?? $server->getHttpHost());
+            if ($host !== '') {
+                $host = preg_replace('/:(443|80)$/', '', $host) ?? $host;
+                $https = (($_SERVER['HTTPS'] ?? '') === 'on') || (($_SERVER['SERVER_PORT'] ?? '') === '443');
 
-            return ($server->isHttps() ? 'https' : 'http').'://'.$host;
+                return ($https ? 'https' : 'http').'://'.$host;
+            }
         } catch (\Throwable) {
         }
 
@@ -609,25 +610,32 @@ class LateNotifier
 
     private static function departmentDebug(int $departmentId): string
     {
-        try {
-            $connection = Application::getConnection();
-            $row = $connection->query('SELECT * FROM b_intranet_department WHERE ID = '.(int) $departmentId)->fetch();
-            if (! $row) {
-                return 'row not found';
-            }
+        $parts = [];
+        $connection = Application::getConnection();
 
-            $parts = [];
-            foreach ($row as $key => $value) {
-                if (preg_match('/head|parent/i', (string) $key)) {
-                    $parts[] = $key.'='.(is_scalar($value) ? (string) $value : gettype($value));
-                }
+        foreach (['b_hr_structure_node', 'b_intranet_department'] as $table) {
+            try {
+                $row = $connection->query('SELECT * FROM '.$table.' WHERE ID = '.(int) $departmentId)->fetch();
+                $parts[] = $table.':'.($row ? implode(',', array_keys($row)) : 'no row');
+            } catch (\Throwable $exception) {
+                $parts[] = $table.': '.$exception->getMessage();
             }
-            $parts[] = 'columns='.implode(',', array_keys($row));
-
-            return implode(' ', $parts);
-        } catch (\Throwable $exception) {
-            return 'error: '.$exception->getMessage();
         }
+
+        try {
+            $rows = $connection->query(
+                'SELECT * FROM b_hr_structure_node_member WHERE NODE_ID = '.(int) $departmentId
+            )->fetchAll();
+            $members = [];
+            foreach ($rows as $row) {
+                $members[] = (int) ($row['USER_ID'] ?? 0).'/'.(string) ($row['ROLE'] ?? '').'/'.(string) ($row['ENTITY_TYPE'] ?? '');
+            }
+            $parts[] = 'members=['.implode(' ', $members).']';
+        } catch (\Throwable $exception) {
+            $parts[] = 'members: '.$exception->getMessage();
+        }
+
+        return implode(' | ', $parts);
     }
 
     private static function supervisorIdSql(int $userId): int
@@ -642,7 +650,8 @@ class LateNotifier
     }
 
     /**
-     * Department heads, walking up the parent chain.
+     * Department heads, walking up the parent chain. Supports both the classic
+     * intranet table and the Bitrix24 HR company structure (b_hr_structure_*).
      *
      * @param  array<int>  $departmentIds
      * @return array<int>
@@ -657,31 +666,73 @@ class LateNotifier
             $current = (int) $departmentId;
 
             while ($current > 0 && $guard++ < 10) {
-                try {
-                    // SELECT * because the parent column name differs between
-                    // Bitrix versions (PARENT / PARENT_ID / PARENT_SECTION_ID).
-                    $row = $connection->query(
-                        'SELECT * FROM b_intranet_department WHERE ID = '.(int) $current
-                    )->fetch();
-                } catch (\Throwable) {
-                    break;
-                }
+                $head = self::hrHead($current);
+                $parent = 0;
 
-                if (! $row) {
-                    break;
-                }
-
-                $head = (int) ($row['UF_HEAD'] ?? 0);
                 if ($head > 0) {
                     $managerIds[] = $head;
                 }
 
-                $parent = (int) ($row['PARENT'] ?? ($row['PARENT_ID'] ?? ($row['PARENT_SECTION_ID'] ?? 0)));
+                try {
+                    $row = $connection->query(
+                        'SELECT * FROM b_hr_structure_node WHERE ID = '.(int) $current
+                    )->fetch();
+                    if ($row) {
+                        $parent = (int) ($row['PARENT_ID'] ?? 0);
+                    }
+                } catch (\Throwable) {
+                }
+
+                if ($parent === 0) {
+                    // Legacy intranet table fallback.
+                    try {
+                        $row = $connection->query(
+                            'SELECT * FROM b_intranet_department WHERE ID = '.(int) $current
+                        )->fetch();
+                        if ($row) {
+                            if ($head === 0) {
+                                $legacyHead = (int) ($row['UF_HEAD'] ?? 0);
+                                if ($legacyHead > 0) {
+                                    $managerIds[] = $legacyHead;
+                                }
+                            }
+                            $parent = (int) ($row['PARENT'] ?? ($row['PARENT_ID'] ?? ($row['PARENT_SECTION_ID'] ?? 0)));
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+
                 $current = $parent;
             }
         }
 
         return array_values(array_unique($managerIds));
+    }
+
+    /**
+     * Head of a Bitrix24 HR company-structure node (Supervisor role).
+     */
+    private static function hrHead(int $nodeId): int
+    {
+        try {
+            $rows = Application::getConnection()->query(
+                'SELECT * FROM b_hr_structure_node_member WHERE NODE_ID = '.(int) $nodeId
+            )->fetchAll();
+        } catch (\Throwable) {
+            return 0;
+        }
+
+        foreach ($rows as $row) {
+            $role = strtoupper((string) ($row['ROLE'] ?? ''));
+            if (str_contains($role, 'HEAD') && ! str_contains($role, 'DEPUTY')) {
+                $userId = (int) ($row['USER_ID'] ?? 0);
+                if ($userId > 0) {
+                    return $userId;
+                }
+            }
+        }
+
+        return 0;
     }
 
     /**
