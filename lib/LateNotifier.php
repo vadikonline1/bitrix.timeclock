@@ -613,37 +613,34 @@ class LateNotifier
         $parts = [];
         $connection = Application::getConnection();
 
-        try {
-            $tables = $connection->query(
-                "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"
-                ." AND (TABLE_NAME LIKE 'b_hr%' OR TABLE_NAME LIKE 'b_uts_intranet%' OR TABLE_NAME LIKE 'b_intranet%')"
-            )->fetchAll();
-            $parts[] = 'tables=['.implode(',', array_map(static fn ($row) => (string) $row['TABLE_NAME'], $tables)).']';
-        } catch (\Throwable $exception) {
-            $parts[] = 'tables: '.$exception->getMessage();
-        }
-
-        foreach (['b_hr_structure_node', 'b_intranet_department'] as $table) {
+        $dump = static function (string $sql, int $limit = 3) use ($connection): string {
             try {
-                $row = $connection->query('SELECT * FROM '.$table.' WHERE ID = '.(int) $departmentId)->fetch();
-                $parts[] = $table.':'.($row ? implode(',', array_keys($row)) : 'no row');
-            } catch (\Throwable $exception) {
-                $parts[] = $table.': '.$exception->getMessage();
-            }
-        }
+                $rows = $connection->query($sql.' LIMIT '.$limit)->fetchAll();
+                if ($rows === []) {
+                    return 'empty';
+                }
+                $out = [];
+                foreach ($rows as $row) {
+                    $pair = [];
+                    foreach ($row as $key => $value) {
+                        if (is_scalar($value) && in_array((string) $key, ['ID', 'NODE_ID', 'ENTITY_ID', 'ENTITY_TYPE', 'ROLE', 'PARENT_ID', 'NAME', 'DEPARTMENT_ID', 'TYPE', 'USER_ID'], true)) {
+                            $pair[] = $key.'='.(string) $value;
+                        }
+                    }
+                    $out[] = '{'.implode(',', $pair).'}';
+                }
 
-        try {
-            $rows = $connection->query(
-                'SELECT * FROM b_hr_structure_node_member WHERE NODE_ID = '.(int) $departmentId
-            )->fetchAll();
-            $members = [];
-            foreach ($rows as $row) {
-                $members[] = (int) ($row['USER_ID'] ?? 0).'/'.(string) ($row['ROLE'] ?? '').'/'.(string) ($row['ENTITY_TYPE'] ?? '');
+                return implode(' ', $out);
+            } catch (\Throwable $exception) {
+                return 'err: '.substr($exception->getMessage(), 0, 120);
             }
-            $parts[] = 'members=['.implode(' ', $members).']';
-        } catch (\Throwable $exception) {
-            $parts[] = 'members: '.$exception->getMessage();
-        }
+        };
+
+        $parts[] = 'nodes: '.$dump('SELECT * FROM b_hr_structure_node');
+        $parts[] = 'node'.$departmentId.': '.$dump('SELECT * FROM b_hr_structure_node WHERE ID = '.(int) $departmentId, 1);
+        $parts[] = 'rel: '.$dump('SELECT * FROM b_hr_structure_node_relation');
+        $parts[] = 'members: '.$dump('SELECT * FROM b_hr_structure_node_member');
+        $parts[] = 'roles: '.$dump('SELECT * FROM b_hr_structure_node_member_role');
 
         return implode(' | ', $parts);
     }
