@@ -173,6 +173,60 @@ $newId = (int) $conn->getInsertedId();
                     $messages[] = 'Declarația a fost ștearsă.';
                     break;
 
+                case 'remote_update':
+                    $entry = tc_remote_entry((int) ($_POST['id'] ?? 0));
+                    $employee = Permissions::employeeForUser();
+
+                    if (! $entry || ! $employee || (int) $entry['EMPLOYEE_ID'] !== (int) $employee['ID']) {
+                        throw new RuntimeException('Declarația nu a fost găsită.');
+                    }
+                    if ($entry['STATUS'] === 'approved') {
+                        throw new RuntimeException('O declarație aprobată nu mai poate fi modificată.');
+                    }
+
+                    $date = (string) ($_POST['date'] ?? '');
+                    $type = (string) ($_POST['type'] ?? '');
+
+                    if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+                        || ! checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4))
+                        || ! in_array($type, ['remote', 'field_visit'], true)) {
+                        throw new RuntimeException('Completați o dată validă și tipul declarației.');
+                    }
+
+                    $clientName = trim((string) ($_POST['client_name'] ?? ''));
+                    $comment = trim((string) ($_POST['comment'] ?? ''));
+
+                    $updateConn = \Bitrix\Main\Application::getConnection();
+                    $updateSql = $updateConn->getSqlHelper();
+                    $updateConn->queryExecute(
+                        'UPDATE b_bitrix_timeclock_remote SET'
+                        ." REMOTE_DATE = '".$updateSql->forSql($date)."',"
+                        ." TYPE = '".$updateSql->forSql($type)."',"
+                        .' CLIENT_NAME = '.($clientName !== '' ? "'".$updateSql->forSql($clientName)."'" : 'NULL').','
+                        .' COMMENT = '.($comment !== '' ? "'".$updateSql->forSql($comment)."'" : 'NULL').","
+                        ." STATUS = 'pending', APPROVED_BY = NULL, DECIDED_AT = NULL"
+                        .' WHERE ID = '.(int) $entry['ID']
+                    );
+
+                    (new Calculator)->recalculateRange((string) $entry['REMOTE_DATE'], (string) $entry['REMOTE_DATE'], [(int) $entry['EMPLOYEE_ID']]);
+                    if ($date !== (string) $entry['REMOTE_DATE']) {
+                        (new Calculator)->recalculateRange($date, $date, [(int) $entry['EMPLOYEE_ID']]);
+                    }
+
+                    try {
+                        \Bitrix\Timeclock\LateNotifier::remoteSubmitted([
+                            'ID' => (int) $entry['ID'],
+                            'EMPLOYEE_ID' => (int) $entry['EMPLOYEE_ID'],
+                            'REMOTE_DATE' => $date,
+                            'TYPE' => $type,
+                            'CLIENT_NAME' => $clientName,
+                        ]);
+                    } catch (\Throwable) {
+                    }
+
+                    $messages[] = 'Declarația a fost actualizată și trimisă spre confirmare.';
+                    break;
+
                 case 'remote_decide':
                     $entry = tc_remote_entry((int) ($_POST['id'] ?? 0));
                     if (! $entry || ! Permissions::canEditEmployee((int) $entry['EMPLOYEE_ID'])) {
