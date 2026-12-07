@@ -115,7 +115,7 @@ class LateNotifier
      * also drives mobile push) plus a live Pull event, so an open interface
      * hears about it without reloading.
      */
-    public static function notifyUser(int $userId, string $title, string $message, string $tag): bool
+    public static function notifyUser(int $userId, string $title, string $message, string $tag, ?array $buttons = null): bool
     {
         if ($userId <= 0) {
             return false;
@@ -125,7 +125,7 @@ class LateNotifier
 
         try {
             if (Loader::includeModule('im') && class_exists('\CIMNotify')) {
-                $result = \CIMNotify::Add([
+                $fields = [
                     'TO_USER_ID' => $userId,
                     'FROM_USER_ID' => 0,
                     'NOTIFY_TYPE' => defined('IM_NOTIFY_SYSTEM') ? IM_NOTIFY_SYSTEM : 4,
@@ -134,7 +134,15 @@ class LateNotifier
                     'NOTIFY_TITLE' => $title,
                     'NOTIFY_MESSAGE' => $message,
                     'NOTIFY_MESSAGE_OUT' => $message,
-                ]);
+                ];
+
+                // Confirmation buttons (Aprobă / Respinge) in the notification.
+                if ($buttons && defined('IM_NOTIFY_CONFIRM')) {
+                    $fields['NOTIFY_TYPE'] = IM_NOTIFY_CONFIRM;
+                    $fields['NOTIFY_BUTTONS'] = $buttons;
+                }
+
+                $result = \CIMNotify::Add($fields);
 
                 if (is_numeric($result) && (int) $result > 0) {
                     $delivered = true;
@@ -203,7 +211,16 @@ class LateNotifier
 
         foreach ($managers as $managerId) {
             $text = $message.(isset($line[$managerId]) ? "\n".$line[$managerId] : '');
-            self::notifyUser($managerId, 'Declarație remote', $text, 'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId);
+            self::notifyUser(
+                $managerId,
+                'Declarație remote',
+                $text,
+                'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId,
+                [
+                    ['TITLE' => 'Aprobă', 'VALUE' => 'approved', 'TYPE' => 'accept'],
+                    ['TITLE' => 'Respinge', 'VALUE' => 'rejected', 'TYPE' => 'cancel'],
+                ]
+            );
         }
     }
 
@@ -277,6 +294,7 @@ class LateNotifier
         if ($userId > 0) {
             $lines[] = 'uf_head_orm='.self::supervisorId($userId);
             $lines[] = 'uf_head_sql='.self::supervisorIdSql($userId);
+            $lines[] = 'uf_department=['.implode(',', self::userDepartmentIds($userId)).']';
         }
 
         if ($employee) {
@@ -327,24 +345,88 @@ class LateNotifier
         }
 
         try {
-            $site = false;
-            foreach (\CSite::GetList('sort', 'asc', ['ACTIVE' => 'Y']) as $row) {
-                if ((string) ($row['SERVER_NAME'] ?? '') !== '') {
-                    $site = $row;
-                    break;
-                }
-            }
+            $connection = Application::getConnection();
+            $row = $connection->query(
+                "SELECT SERVER_NAME, DIR, DEF FROM b_lang WHERE ACTIVE = 'Y' AND SERVER_NAME <> '' ORDER BY DEF DESC, SORT ASC"
+            )->fetch();
 
-            if ($site) {
-                $dir = rtrim((string) ($site['DIR'] ?? '/'), '/');
+            if ($row && (string) $row['SERVER_NAME'] !== '') {
+                $dir = rtrim((string) ($row['DIR'] ?? '/'), '/');
+                $https = \Bitrix\Main\Context::getCurrent()->getRequest()->isHttps();
 
-                return ($site['DEF'] === 'Y' && isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
-                    .'://'.$site['SERVER_NAME'].$dir;
+                return ($https ? 'https' : 'http').'://'.$row['SERVER_NAME'].$dir;
             }
         } catch (\Throwable) {
         }
 
         return '';
+    }
+
+    /**
+     * IM confirmation callback: a manager pressed Aprobă/Respinge directly in
+     * the notification. Registered on the im module event.
+     */
+    public static function onConfirmNotify(...$args): bool
+    {
+        $tag = '';
+        $value = '';
+
+        foreach ($args as $arg) {
+            if (is_string($arg)) {
+                if ($tag === '' && str_contains($arg, 'TIMECLOCK|REMOTE|')) {
+                    $tag = $arg;
+                }
+                if (in_array($arg, ['approved', 'rejected'], true)) {
+                    $value = $arg;
+                }
+                continue;
+            }
+
+            if (is_array($arg)) {
+                foreach (['TAG', 'NOTIFY_TAG'] as $key) {
+                    if ($tag === '' && isset($arg[$key]) && str_contains((string) $arg[$key], 'TIMECLOCK|REMOTE|')) {
+                        $tag = (string) $arg[$key];
+                    }
+                }
+                foreach (['VALUE', 'BUTTON_VALUE'] as $key) {
+                    if ($value === '' && isset($arg[$key]) && in_array($arg[$key], ['approved', 'rejected'], true)) {
+                        $value = (string) $arg[$key];
+                    }
+                }
+            }
+        }
+
+        if ($tag === '' || $value === '') {
+            return false;
+        }
+
+        $parts = explode('|', $tag);
+        $entryId = (int) ($parts[2] ?? 0);
+        $managerId = (int) ($parts[3] ?? 0);
+        if ($entryId <= 0 || $managerId <= 0 || $managerId !== Permissions::userId()) {
+            return false;
+        }
+
+        $entry = RemoteTable::getList(['filter' => ['=ID' => $entryId], 'limit' => 1])->fetch();
+        if (! $entry || $entry['STATUS'] !== 'pending' || ! Permissions::canEditEmployee((int) $entry['EMPLOYEE_ID'])) {
+            return false;
+        }
+
+        $connection = Application::getConnection();
+        $connection->queryExecute(
+            'UPDATE b_bitrix_timeclock_remote SET STATUS = \''.$connection->getSqlHelper()->forSql($value).'\', APPROVED_BY = '.$managerId
+            .', DECIDED_AT = \''.date('Y-m-d H:i:s').'\' WHERE ID = '.$entryId
+        );
+
+        try {
+            (new Calculator)->recalculateRange((string) $entry['REMOTE_DATE'], (string) $entry['REMOTE_DATE'], [(int) $entry['EMPLOYEE_ID']]);
+            self::remoteDecision($entry, $value);
+        } catch (\Throwable) {
+        }
+
+        self::log('confirm', $managerId, 'entry='.$entryId.' '.$value);
+
+        return true;
     }
 
     public static function lastLog(): string
@@ -429,6 +511,10 @@ class LateNotifier
             }
 
             if ($userId > 0) {
+                foreach (self::userDepartmentIds($userId) as $departmentId) {
+                    $departmentIds[] = (int) $departmentId;
+                }
+
                 try {
                     if (Loader::includeModule('intranet') && class_exists('\CIntranetUtils')) {
                         foreach ((array) \CIntranetUtils::GetUserDepartments($userId) as $departmentId) {
@@ -481,6 +567,36 @@ class LateNotifier
         }
 
         return self::supervisorIdSql($userId);
+    }
+
+    /**
+     * Departments the user belongs to, read from the intranet user field
+     * (b_uts_user.UF_DEPARTMENT), exactly what department.get reports.
+     *
+     * @return array<int>
+     */
+    private static function userDepartmentIds(int $userId): array
+    {
+        try {
+            $raw = (string) Application::getConnection()->queryScalar(
+                'SELECT UF_DEPARTMENT FROM b_uts_user WHERE VALUE_ID = '.(int) $userId
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+
+        if ($raw === '') {
+            return [];
+        }
+
+        $value = @unserialize($raw, ['allowed_classes' => false]);
+        if (is_array($value)) {
+            $ids = $value;
+        } else {
+            $ids = preg_split('/[^0-9]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $ids))));
     }
 
     private static function supervisorIdSql(int $userId): int

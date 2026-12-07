@@ -7,7 +7,7 @@ $module_id = 'bitrix.timeclock';
 global $MODULE_ID, $MODULE_VERSION, $MODULE_VERSION_DATE, $MODULE_NAME, $MODULE_DESCRIPTION, $PARTNER_NAME, $PARTNER_URI;
 
 $MODULE_ID = 'bitrix.timeclock';
-$MODULE_VERSION = '1.2.5';
+$MODULE_VERSION = '1.2.6';
 $MODULE_VERSION_DATE = '2026-12-07';
 $MODULE_NAME = 'TimeClock ACSM';
 $MODULE_DESCRIPTION = 'Employee attendance based on ACS access-control exports';
@@ -40,3 +40,9 @@ Loader::registerAutoLoadClasses($module_id, [
     'Bitrix\Timeclock\DateRepair' => 'lib/DateRepair.php',
     'Bitrix\Timeclock\ScheduleService' => 'lib/ScheduleService.php',
 ]);
+
+// IM confirmation buttons (Aprobă / Respinge) for remote declarations.
+if (class_exists('Bitrix\\Main\\EventManager')) {
+    $__tcEventManager = \Bitrix\Main\EventManager::getInstance();
+    $__tcEventManager->addEventHandler("im", "OnConfirmNotify", ["\\Bitrix\\Timeclock\\LateNotifier", "onConfirmNotify"]);
+}
