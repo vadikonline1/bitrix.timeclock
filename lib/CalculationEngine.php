@@ -4,53 +4,46 @@ namespace Bitrix\Timeclock;
 
 /**
  * Pure calculation of one employee-day, independent of Bitrix.
+ *
+ * Terms (never mix them):
+ *  - planned schedule : start_time .. end_time from the employee's schedule
+ *  - norm             : required_minutes the employee must work that day
+ *  - effective worked : (last out - first in, clipped to the schedule start) - unpaid breaks
+ *  - balance          : effective worked - norm
  */
 class CalculationEngine
 {
     /**
      * @param  array<int, array{event_time:string,direction:string}>  $events
-     * @param  array{start_time:string,required_minutes:int,tolerance_minutes:int}  $schedule
-     * @return array{first_in:?string,last_out:?string,worked_minutes:int,expected_minutes:int,delta_minutes:int,status:string}
+     * @param  array{start_time:string,end_time:string,required_minutes:int,break_minutes?:int,break_paid?:bool,tolerance_minutes:int,pause_threshold_minutes?:int}  $schedule
+     * @return array{first_in:?string,last_out:?string,worked_minutes:int,expected_minutes:int,delta_minutes:int,status:string,break_minutes:int,late_minutes:int,early_arrival_minutes:int,overtime_minutes:int}
      */
     public function calculate(array $events, array $schedule, bool $isWorkday, ?string $remoteType = null, ?string $autoExitTime = null): array
     {
-        // Expected = presence required by the schedule (start -> end).
-        // The break is informational: it is stored and displayed, never added here,
-        // otherwise a 09:00-18:00 schedule with a 60m break demanded 10h.
-        $expected = $isWorkday ? (int) $schedule['required_minutes'] : 0;
+        $required = $isWorkday ? (int) $schedule['required_minutes'] : 0;
+        $breakMinutes = max(0, (int) ($schedule['break_minutes'] ?? 0));
+        $breakPaid = (bool) ($schedule['break_paid'] ?? false);
+        $pauseThreshold = max(1, (int) ($schedule['pause_threshold_minutes'] ?? 30));
+        $tolerance = (int) $schedule['tolerance_minutes'];
 
         if ($events === []) {
             if ($remoteType !== null) {
-                return [
-                    'first_in' => null,
-                    'last_out' => null,
-                    'worked_minutes' => $expected,
-                    'expected_minutes' => $expected,
-                    'delta_minutes' => 0,
-                    'status' => $remoteType === 'remote' ? 'remote' : 'field_visit',
-                ];
+                return $this->result(null, null, $required, $required, $remoteType === 'remote' ? 'remote' : 'field_visit');
             }
 
-            return [
-                'first_in' => null,
-                'last_out' => null,
-                'worked_minutes' => 0,
-                'expected_minutes' => $expected,
-                'delta_minutes' => -$expected,
-                'status' => 'absent',
-            ];
+            return $this->result(null, null, 0, $required, 'absent');
         }
 
         usort($events, static fn (array $a, array $b) => strcmp((string) $a['event_time'], (string) $b['event_time']));
-        $lastDirection = $events === [] ? null : $events[count($events) - 1]['direction'];
+        $lastDirection = $events[count($events) - 1]['direction'];
 
         $ins = [];
         $outs = [];
         foreach ($events as $event) {
             if ($event['direction'] === 'in') {
-                $ins[] = substr($event['event_time'], 0, 5);
+                $ins[] = substr((string) $event['event_time'], 0, 5);
             } elseif ($event['direction'] === 'out') {
-                $outs[] = substr($event['event_time'], 0, 5);
+                $outs[] = substr((string) $event['event_time'], 0, 5);
             }
         }
 
@@ -62,50 +55,109 @@ class CalculationEngine
 
         // Last event is an entry: the person is still inside. For closed days (or after
         // the configured auto-exit hour) assume they left at the auto-exit time.
-        if ($lastDirection === 'in') {
-            if ($autoExitTime !== null && $firstIn !== null && $this->toMinutes($autoExitTime) > $this->toMinutes($firstIn)) {
-                $lastOut = $autoExitTime;
-            } else {
-                $lastOut = null;
+        if ($lastDirection === 'in' && $firstIn !== null) {
+            $lastOut = $autoExitTime !== null && $this->toMinutes($autoExitTime) > $this->toMinutes($firstIn)
+                ? $autoExitTime
+                : null;
+        }
+
+        if ($firstIn === null) {
+            return $this->result(null, $lastOut, 0, $required, 'incomplete');
+        }
+
+        $start = $this->toMinutes((string) $schedule['start_time']);
+        $end = $this->toMinutes((string) ($schedule['end_time'] ?? $schedule['start_time']));
+        if ($end <= $start) {
+            $end += 24 * 60;
+        }
+
+        $inMinutes = $this->toMinutes($firstIn);
+        // Minutes before the shift never count as worked time: arriving earlier is
+        // reported separately, it must not create overtime by itself.
+        $workStart = max($inMinutes, $start);
+
+        if ($lastOut === null) {
+            return $this->result($firstIn, null, 0, $required, 'incomplete');
+        }
+
+        $outMinutes = $this->toMinutes($lastOut);
+        if ($outMinutes < $start) {
+            $outMinutes += 24 * 60; // shift that ends after midnight
+        }
+
+        $presence = max(0, $outMinutes - $workStart);
+
+        // Breaks are deducted once: the recorded long absences when they exist,
+        // otherwise the planned unpaid break. Never both at the same time.
+        $recordedGaps = $this->recordedGaps($events, $pauseThreshold);
+        $plannedUnpaid = $breakPaid ? 0 : $breakMinutes;
+        $deduction = max($plannedUnpaid, $recordedGaps);
+
+        $worked = max(0, $presence - $deduction);
+        if (! $isWorkday) {
+            $worked = $presence; // weekend work: no planned break to deduct
+            $deduction = $recordedGaps;
+        }
+
+        $lateMinutes = max(0, $inMinutes - $start);
+        $status = 'on_time';
+
+        if (! $isWorkday) {
+            $status = $worked > 0 ? 'overtime' : 'on_time';
+        } elseif ($worked < $required - $tolerance) {
+            // Being short of hours is the dominant fact; lateness is visible in İntrare.
+            $status = 'early_leave';
+        } elseif ($lateMinutes > $tolerance) {
+            $status = 'late';
+        } elseif ($worked > $required + $tolerance) {
+            $status = 'overtime';
+        }
+
+        $result = $this->result($firstIn, $lastOut, $worked, $required, $status);
+        $result['break_minutes'] = $deduction;
+        $result['late_minutes'] = $lateMinutes;
+        $result['early_arrival_minutes'] = max(0, $start - $inMinutes);
+        $result['overtime_minutes'] = max(0, $worked - $required);
+
+        return $result;
+    }
+
+    /**
+     * Sum of the gaps between a recorded exit and the next entry that are longer
+     * than the pause threshold. Short door crossings are not breaks.
+     *
+     * @param  array<int, array{event_time:string,direction:string}>  $events
+     */
+    private function recordedGaps(array $events, int $threshold): int
+    {
+        $gaps = 0;
+        $previousExit = null;
+
+        foreach ($events as $event) {
+            $time = $this->toMinutes((string) $event['event_time']);
+
+            if ($event['direction'] === 'out') {
+                $previousExit = $time;
+                continue;
             }
-        }
 
-        // Worked time is the attendance span. The planned break is a target, not a deduction:
-        // a 08:00-17:00 day is 9h worked; the schedule reference is required + break.
-        $worked = 0;
-        $presence = 0;
-
-        if ($firstIn !== null && $lastOut !== null) {
-            $presence = $this->minutesBetween($firstIn, $lastOut);
-            $worked = $presence;
-        }
-
-        $status = 'incomplete';
-
-        if ($firstIn !== null && $lastOut !== null) {
-            if (! $isWorkday) {
-                $status = 'overtime';
-            } else {
-                $start = $this->toMinutes($schedule['start_time']);
-                $tolerance = (int) $schedule['tolerance_minutes'];
-                $inMinutes = $this->toMinutes($firstIn);
-
-                // Status must never contradict the difference column: "late" is about
-                // the arrival clock, but early leave / overtime are decided by the
-                // worked minutes, not by the departure clock. Otherwise a person who
-                // comes in early and leaves early can show "+13m" and "early leave".
-                if ($inMinutes > $start + $tolerance) {
-                    $status = 'late';
-                } elseif ($worked < $expected - $tolerance) {
-                    $status = 'early_leave';
-                } elseif ($worked > $expected + $tolerance) {
-                    $status = 'overtime';
-                } else {
-                    $status = 'on_time';
+            if ($event['direction'] === 'in' && $previousExit !== null) {
+                $gap = $time - $previousExit;
+                if ($gap < 0) {
+                    $gap += 24 * 60;
                 }
+                if ($gap > $threshold) {
+                    $gaps += $gap;
+                }
+                $previousExit = null;
             }
         }
 
+        return $gaps;
+    }
+
+    private function result(?string $firstIn, ?string $lastOut, int $worked, int $expected, string $status): array
+    {
         return [
             'first_in' => $firstIn,
             'last_out' => $lastOut,
@@ -113,6 +165,10 @@ class CalculationEngine
             'expected_minutes' => $expected,
             'delta_minutes' => $worked - $expected,
             'status' => $status,
+            'break_minutes' => 0,
+            'late_minutes' => 0,
+            'early_arrival_minutes' => 0,
+            'overtime_minutes' => 0,
         ];
     }
 

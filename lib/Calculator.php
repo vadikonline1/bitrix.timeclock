@@ -59,7 +59,7 @@ class Calculator
         }
 
         $employees = EmployeeTable::getList([
-            'select' => ['ID', 'DEPARTMENT_ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME'],
+            'select' => ['ID', 'DEPARTMENT_ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'USE_CUSTOM_SCHEDULE'],
             'filter' => $employeeFilter,
             'order' => ['ID' => 'ASC'],
         ])->fetchAll();
@@ -392,45 +392,13 @@ class Calculator
     }
 
     /**
+     * Single entry point for "the schedule that applies on this date".
+     *
      * @param  array<int|string, array<int, array<string,mixed>>>  $scheduleMap
-     * @return array{start_time:string,required_minutes:int,tolerance_minutes:int,work_days:array<int>}
+     * @return array{start_time:string,end_time:string,required_minutes:int,break_minutes:int,break_paid:bool,tolerance_minutes:int,pause_threshold_minutes:int,work_days:array<int>,source:string}
      */
     private function resolveSchedule(array $scheduleMap, array $employee, string $date): array
     {
-        $valid = function (array $schedule) use ($date): bool {
-            $from = $this->normalizeDate((string) $schedule['VALID_FROM']);
-            $to = empty($schedule['VALID_TO']) ? '' : $this->normalizeDate((string) $schedule['VALID_TO']);
-
-            return $from <= $date && ($to === '' || $to >= $date);
-        };
-
-        $matching = array_values(array_filter(
-            $scheduleMap[(int) $employee['ID']] ?? [],
-            $valid
-        ));
-
-        usort($matching, static fn (array $a, array $b) => strcmp((string) $b['VALID_FROM'], (string) $a['VALID_FROM']));
-
-        $schedule = $matching[0] ?? null;
-
-        if ($schedule === null) {
-            return [
-                'start_time' => Settings::startTime(),
-                'required_minutes' => Settings::requiredMinutes(),
-                'break_minutes' => Settings::breakMinutes(),
-                'tolerance_minutes' => Settings::toleranceMinutes(),
-                'work_days' => Settings::workDays(),
-            ];
-        }
-
-        $workDays = array_values(array_filter(array_map('intval', explode(',', (string) $schedule['WORK_DAYS']))));
-
-        return [
-            'start_time' => substr((string) $schedule['START_TIME'], 0, 5),
-            'required_minutes' => (int) $schedule['REQUIRED_MINUTES'],
-            'break_minutes' => (int) ($schedule['BREAK_MINUTES'] ?? Settings::breakMinutes()),
-            'tolerance_minutes' => Settings::toleranceMinutes(),
-            'work_days' => $workDays === [] ? [1, 2, 3, 4, 5] : $workDays,
-        ];
+        return ScheduleService::resolve($employee, $date, $scheduleMap);
     }
 }

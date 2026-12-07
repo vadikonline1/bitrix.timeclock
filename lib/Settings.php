@@ -25,9 +25,19 @@ class Settings
         return self::get('DEFAULT_START_TIME', '09:00');
     }
 
+    public static function endTime(): string
+    {
+        return self::get('DEFAULT_END_TIME', '18:00');
+    }
+
+    public static function breakPaid(): bool
+    {
+        return self::get('BREAK_PAID', 'N') === 'Y';
+    }
+
     public static function requiredMinutes(): int
     {
-        return self::getInt('REQUIRED_MINUTES', 540);
+        return self::getInt('REQUIRED_MINUTES', 480);
     }
 
     public static function breakMinutes(): int

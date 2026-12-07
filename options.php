@@ -1,5 +1,6 @@
 <?php
 
+use Bitrix\Timeclock\ScheduleService;
 use Bitrix\Timeclock\Settings;
 use Bitrix\Main\Loader;
 
@@ -16,10 +17,18 @@ $saved = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && check_bitrix_sessid()) {
     $workDays = array_values(array_filter(array_map('intval', (array) ($_POST['WORK_DAYS'] ?? [])), static fn (int $day) => $day >= 1 && $day <= 7));
 
+    $optStart = ScheduleService::normalizeTime((string) ($_POST['DEFAULT_START_TIME'] ?? '09:00'), '09:00');
+    $optEnd = ScheduleService::normalizeTime((string) ($_POST['DEFAULT_END_TIME'] ?? '18:00'), '18:00');
+    $optBreak = max(0, min(240, (int) ($_POST['BREAK_MINUTES'] ?? 60)));
+    $optPaid = ! empty($_POST['BREAK_PAID']);
+    $autoNorm = max(60, ScheduleService::spanMinutes($optStart, $optEnd) - ($optPaid ? 0 : $optBreak));
+
     Settings::save([
-        'DEFAULT_START_TIME' => (string) ($_POST['DEFAULT_START_TIME'] ?? '09:00'),
-        'REQUIRED_MINUTES' => max(60, min(1440, (int) ($_POST['REQUIRED_MINUTES'] ?? 540))),
-        'BREAK_MINUTES' => max(0, min(240, (int) ($_POST['BREAK_MINUTES'] ?? 60))),
+        'DEFAULT_START_TIME' => $optStart,
+        'DEFAULT_END_TIME' => $optEnd,
+        'REQUIRED_MINUTES' => max(60, min(1440, (int) ($_POST['REQUIRED_MINUTES'] ?? $autoNorm))),
+        'BREAK_PAID' => $optPaid ? 'Y' : 'N',
+        'BREAK_MINUTES' => $optBreak,
         'TOLERANCE_MINUTES' => max(0, min(120, (int) ($_POST['TOLERANCE_MINUTES'] ?? 10))),
         'PAUSE_THRESHOLD_MINUTES' => max(0, min(240, (int) ($_POST['PAUSE_THRESHOLD_MINUTES'] ?? 30))),
         'WORK_DAYS' => implode(',', $workDays ?: [1, 2, 3, 4, 5]),
@@ -51,12 +60,20 @@ if ($saved) {
         <td><input type="time" name="DEFAULT_START_TIME" value="<?= htmlspecialchars(Settings::startTime()) ?>"></td>
     </tr>
     <tr>
-        <td>Minute necesare pe zi:</td>
+        <td>Ora implicită de sfârșit:</td>
+        <td><input type="time" name="DEFAULT_END_TIME" value="<?= htmlspecialchars(Settings::endTime()) ?>"></td>
+    </tr>
+    <tr>
+        <td>Ore obligatorii pe zi (minute):</td>
         <td><input type="number" name="REQUIRED_MINUTES" value="<?= Settings::requiredMinutes() ?>" min="60" max="1440"></td>
     </tr>
     <tr>
-        <td>Pauză (minute, informativ):</td>
+        <td>Pauză (minute):</td>
         <td><input type="number" name="BREAK_MINUTES" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></td>
+    </tr>
+    <tr>
+        <td>Pauză plătită:</td>
+        <td><input type="checkbox" name="BREAK_PAID" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>></td>
     </tr>
     <tr>
         <td>Toleranță întârziere / plecare (minute):</td>

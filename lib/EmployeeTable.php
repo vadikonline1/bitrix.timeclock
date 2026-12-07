@@ -23,6 +23,7 @@ class EmployeeTable extends DataManager
             new StringField('ACS_DEPARTMENT'),
             new IntegerField('DEPARTMENT_ID'),
             new BooleanField('ACTIVE', ['values' => ['N', 'Y'], 'default' => 'Y']),
+            new BooleanField('USE_CUSTOM_SCHEDULE', ['values' => ['N', 'Y'], 'default' => 'N']),
         ];
     }
 }

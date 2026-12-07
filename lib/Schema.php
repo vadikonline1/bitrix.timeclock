@@ -8,7 +8,115 @@ namespace Bitrix\Timeclock;
  */
 class Schema
 {
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.1.0';
+
+    /**
+     * Idempotent structural upgrades. Runs once per module version, on the first
+     * admin/public request after deploy, so no manual SQL is ever needed.
+     *
+     * @return array<int,string>
+     */
+    public static function migrate(): array
+    {
+        if (Settings::get('SCHEMA_VERSION', '') === self::VERSION) {
+            return [];
+        }
+
+        $connection = \Bitrix\Main\Application::getConnection();
+        $report = [];
+
+        $step = static function (string $label, callable $action) use (&$report): void {
+            try {
+                $action();
+                $report[] = 'OK: '.$label;
+            } catch (\Throwable $exception) {
+                // "Duplicate column name" just means a previous attempt already ran.
+                $report[] = 'SKIP: '.$label.' ('.$exception->getMessage().')';
+            }
+        };
+
+        $step('employee.USE_CUSTOM_SCHEDULE', static function () use ($connection): void {
+            $connection->queryExecute(
+                "ALTER TABLE b_bitrix_timeclock_employee ADD COLUMN USE_CUSTOM_SCHEDULE CHAR(1) NOT NULL DEFAULT 'N'"
+            );
+        });
+
+        $step('schedule.END_TIME', static function () use ($connection): void {
+            $connection->queryExecute(
+                'ALTER TABLE b_bitrix_timeclock_schedule ADD COLUMN END_TIME VARCHAR(5) NULL'
+            );
+        });
+
+        $step('schedule.BREAK_PAID', static function () use ($connection): void {
+            $connection->queryExecute(
+                "ALTER TABLE b_bitrix_timeclock_schedule ADD COLUMN BREAK_PAID CHAR(1) NOT NULL DEFAULT 'N'"
+            );
+        });
+
+        // Legacy rows: REQUIRED_MINUTES used to mean "planned presence" and the
+        // break was added on top. Convert them to end_time + effective norm.
+        $step('backfill schedule end/norm', static function () use ($connection): void {
+            $res = $connection->query(
+                'SELECT ID, START_TIME, REQUIRED_MINUTES, BREAK_MINUTES FROM b_bitrix_timeclock_schedule'
+                .' WHERE END_TIME IS NULL OR END_TIME = \'\''
+            );
+            while ($row = $res->fetch()) {
+                $start = ScheduleService::normalizeTime((string) $row['START_TIME'], ScheduleService::DEFAULT_START);
+                $presence = max(60, (int) $row['REQUIRED_MINUTES']);
+                $break = max(0, min(240, (int) $row['BREAK_MINUTES']));
+                $end = ScheduleService::addMinutes($start, $presence);
+                $norm = max(60, $presence - $break);
+
+                $connection->queryExecute(
+                    'UPDATE b_bitrix_timeclock_schedule SET END_TIME = \''.$end.'\', REQUIRED_MINUTES = '.$norm
+                    .' WHERE ID = '.(int) $row['ID']
+                );
+            }
+        });
+
+        // Anyone who already had a personal row keeps it enabled.
+        $step('enable custom schedules', static function () use ($connection): void {
+            $connection->queryExecute(
+                'UPDATE b_bitrix_timeclock_employee SET USE_CUSTOM_SCHEDULE = \'Y\' '
+                .'WHERE ID IN (SELECT EMPLOYEE_ID FROM b_bitrix_timeclock_schedule WHERE EMPLOYEE_ID IS NOT NULL)'
+            );
+        });
+
+        // Global option: same shift of meaning as the schedule rows.
+        $step('migrate global default', static function (): void {
+            if (Settings::get('SCHEDULE_MIGRATED', '') === 'Y') {
+                return;
+            }
+
+            // getRealValue ignores default_option.php, so a fresh install (no stored
+            // value) is never mistaken for an old one.
+            $stored = \Bitrix\Main\Config\Option::getRealValue(Settings::MODULE_ID, 'REQUIRED_MINUTES');
+            if ($stored !== null && $stored !== '') {
+                $presence = max(60, (int) $stored);
+                $break = Settings::getInt('BREAK_MINUTES', 60);
+                $start = Settings::startTime();
+                Settings::save([
+                    'DEFAULT_END_TIME' => ScheduleService::addMinutes($start, $presence),
+                    'REQUIRED_MINUTES' => max(60, $presence - $break),
+                ]);
+            }
+
+            Settings::save(['SCHEDULE_MIGRATED' => 'Y']);
+        });
+
+        // Existing sessions were computed with the old formula: ask for one rebuild.
+        try {
+            if ((int) $connection->queryScalar('SELECT COUNT(*) FROM b_bitrix_timeclock_session') > 0) {
+                Settings::save(['NEEDS_RECALC' => 'Y']);
+            }
+        } catch (\Throwable) {
+            // Fresh install or missing table: nothing to rebuild.
+        }
+
+        Settings::save(['SCHEMA_VERSION' => self::VERSION]);
+
+        return $report;
+    }
 
     public static function adminPages(): array
     {
@@ -109,6 +217,12 @@ require_once($__timeclock_root."/public/'.$filePath.'");
      */
     public static function ensureUpToDate(): array
     {
+        try {
+            self::migrate();
+        } catch (\Throwable) {
+            // Report below still lists what is missing.
+        }
+
         $tables = [
             'b_bitrix_timeclock_employee',
             'b_bitrix_timeclock_event',

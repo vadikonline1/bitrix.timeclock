@@ -1,7 +1,24 @@
 <?php
 
+// Minimal Settings stub: the real class lives inside Bitrix in production.
+namespace Bitrix\Timeclock {
+    class Settings
+    {
+        public static function startTime(): string { return '09:00'; }
+        public static function endTime(): string { return '18:00'; }
+        public static function requiredMinutes(): int { return 480; }
+        public static function breakMinutes(): int { return 60; }
+        public static function breakPaid(): bool { return false; }
+        public static function toleranceMinutes(): int { return 10; }
+        public static function pauseThresholdMinutes(): int { return 30; }
+        public static function workDays(): array { return [1, 2, 3, 4, 5]; }
+    }
+}
+
+namespace {
 require __DIR__.'/../lib/vendor/autoload.php';
 require __DIR__.'/../lib/CalculationEngine.php';
+require __DIR__.'/../lib/ScheduleService.php';
 require __DIR__.'/../lib/AcsParser.php';
 require __DIR__.'/../lib/NameMatcher.php';
 
@@ -17,88 +34,114 @@ $assert = static function (bool $condition, string $message) use (&$failures): v
 
 echo "CalculationEngine\n";
 $engine = new Bitrix\Timeclock\CalculationEngine;
-$schedule = ['start_time' => '09:00', 'required_minutes' => 540, 'tolerance_minutes' => 10];
 
-$schedule60 = ['start_time' => '08:00', 'required_minutes' => 480, 'break_minutes' => 60, 'tolerance_minutes' => 10];
+// 08:00-17:00, 60m unpaid break -> 8h norm.
+$s8to17 = [
+    'start_time' => '08:00', 'end_time' => '17:00',
+    'required_minutes' => 480, 'break_minutes' => 60, 'break_paid' => false,
+    'tolerance_minutes' => 10, 'pause_threshold_minutes' => 30,
+];
+
 $fullDay = $engine->calculate([
     ['event_time' => '08:00', 'direction' => 'in'],
-    ['event_time' => '16:00', 'direction' => 'out'],
-], $schedule60, true);
-$assert($fullDay['worked_minutes'] === 480, '08:00-16:00 is 8h worked');
-$assert($fullDay['expected_minutes'] === 480, 'break is not added to expected');
+    ['event_time' => '17:00', 'direction' => 'out'],
+], $s8to17, true);
+$assert($fullDay['worked_minutes'] === 480, '08:00-17:00 minus 60m break is 8h');
+$assert($fullDay['expected_minutes'] === 480, 'norm is 8h');
 $assert($fullDay['delta_minutes'] === 0, 'full day has zero difference');
 $assert($fullDay['status'] === 'on_time', 'full day is on time');
 
-// 09:00-18:00 schedule with a 60m break must not demand 10h.
-$schedule9to18 = ['start_time' => '09:00', 'required_minutes' => 540, 'break_minutes' => 60, 'tolerance_minutes' => 10];
+// Arriving 10 minutes early is punctuality, not overtime.
+$earlyArrival = $engine->calculate([
+    ['event_time' => '07:50', 'direction' => 'in'],
+    ['event_time' => '17:00', 'direction' => 'out'],
+], $s8to17, true);
+$assert($earlyArrival['worked_minutes'] === 480, 'pre-shift minutes are not worked time');
+$assert($earlyArrival['early_arrival_minutes'] === 10, 'early arrival is reported separately');
+$assert($earlyArrival['status'] === 'on_time', 'early arrival is not overtime');
+
+// Late arrival, long stay: still late but hours complete.
+$late = $engine->calculate([
+    ['event_time' => '08:25', 'direction' => 'in'],
+    ['event_time' => '17:25', 'direction' => 'out'],
+], $s8to17, true);
+$assert($late['status'] === 'late', '08:25 arrival is late');
+$assert($late['worked_minutes'] === 480, 'leaving the same delay later gives 8h');
+
+// 09:00-18:00 default with one hour for lunch.
+$s9to18 = [
+    'start_time' => '09:00', 'end_time' => '18:00',
+    'required_minutes' => 480, 'break_minutes' => 60, 'break_paid' => false,
+    'tolerance_minutes' => 10, 'pause_threshold_minutes' => 30,
+];
 $officeDay = $engine->calculate([
-    ['event_time' => '08:38', 'direction' => 'in'],
-    ['event_time' => '18:02', 'direction' => 'out'],
-], $schedule9to18, true);
-$assert($officeDay['expected_minutes'] === 540, '09:00-18:00 with break expects 9h');
-$assert($officeDay['status'] !== 'early_leave', 'leaving at 18:02 is not an early leave');
-$assert($officeDay['status'] !== 'late', 'arriving at 08:38 is not late');
-
-$schedule0 = ['start_time' => '08:00', 'required_minutes' => 480, 'break_minutes' => 0, 'tolerance_minutes' => 10];
-$noBreak = $engine->calculate([
-    ['event_time' => '08:00', 'direction' => 'in'],
-    ['event_time' => '16:00', 'direction' => 'out'],
-], $schedule0, true);
-$assert($noBreak['worked_minutes'] === 480, '08:00-16:00 without break is 8h');
-$assert($noBreak['status'] === 'on_time', '8h day without break is on time');
-
-$normal = $engine->calculate([
     ['event_time' => '08:58', 'direction' => 'in'],
     ['event_time' => '12:00', 'direction' => 'out'],
     ['event_time' => '12:30', 'direction' => 'in'],
     ['event_time' => '18:02', 'direction' => 'out'],
-], $schedule, true);
-$assert($normal['status'] === 'on_time', '08:58–18:02 is on time (mid-day gap ignored)');
-$assert($normal['worked_minutes'] === 544, 'worked minutes = last out - first in');
+], $s9to18, true);
+$assert($officeDay['worked_minutes'] === 482, 'mid-day 30m gap is not a long break');
+$assert($officeDay['status'] === 'on_time', '09:00-18:02 is on time');
 
-// Early arrival + late departure must not be reported as an early leave.
-$earlyInLateOut = $engine->calculate([
-    ['event_time' => '07:51', 'direction' => 'in'],
-    ['event_time' => '18:04', 'direction' => 'out'],
-], ['start_time' => '08:00', 'required_minutes' => 540, 'tolerance_minutes' => 10], true);
-$assert($earlyInLateOut['delta_minutes'] === 73, '07:51-18:04 is +1h13m');
-$assert($earlyInLateOut['status'] === 'overtime', 'positive difference is not an early leave');
+// A real long absence replaces the planned break, it is never deducted twice.
+$longLunch = $engine->calculate([
+    ['event_time' => '09:00', 'direction' => 'in'],
+    ['event_time' => '12:00', 'direction' => 'out'],
+    ['event_time' => '14:00', 'direction' => 'in'],
+    ['event_time' => '18:00', 'direction' => 'out'],
+], $s9to18, true);
+$assert($longLunch['worked_minutes'] === 420, '2h absence is deducted once');
 
-$earlyInEarlyOut = $engine->calculate([
-    ['event_time' => '07:51', 'direction' => 'in'],
-    ['event_time' => '17:02', 'direction' => 'out'],
-], ['start_time' => '08:00', 'required_minutes' => 540, 'tolerance_minutes' => 10], true);
-$assert($earlyInEarlyOut['delta_minutes'] === 11, '07:51-17:02 is +11m');
-$assert($earlyInEarlyOut['status'] !== 'early_leave', 'slight overrun is not an early leave');
+$paid = $s9to18;
+$paid['break_paid'] = true;
+$paidDay = $engine->calculate([
+    ['event_time' => '09:00', 'direction' => 'in'],
+    ['event_time' => '18:00', 'direction' => 'out'],
+], $paid, true);
+$assert($paidDay['worked_minutes'] === 540, 'paid break is not deducted');
 
-$late = $engine->calculate([
-    ['event_time' => '09:25', 'direction' => 'in'],
-    ['event_time' => '18:25', 'direction' => 'out'],
-], $schedule, true);
-$assert($late['status'] === 'late', '09:25 is late');
-
-$early = $engine->calculate([
+$shortDay = $engine->calculate([
     ['event_time' => '09:00', 'direction' => 'in'],
     ['event_time' => '17:30', 'direction' => 'out'],
-], $schedule, true);
-$assert($early['status'] === 'early_leave', '17:30 is early leave');
+], $s9to18, true);
+$assert($shortDay['status'] === 'early_leave', '17:30 is an early leave');
+$assert($shortDay['delta_minutes'] < 0, 'early leave has a negative difference');
 
 $incomplete = $engine->calculate([
     ['event_time' => '09:00', 'direction' => 'in'],
-], $schedule, true);
+], $s9to18, true);
 $assert($incomplete['status'] === 'incomplete', 'missing out is incomplete');
 
-$absent = $engine->calculate([], $schedule, true);
-$assert($absent['status'] === 'absent', 'no events on workday is absent');
+$autoExit = $engine->calculate([
+    ['event_time' => '09:00', 'direction' => 'in'],
+], $s9to18, true, null, '18:00');
+$assert($autoExit['last_out'] === '18:00', 'auto-exit closes an open day');
 
-$remote = $engine->calculate([], $schedule, true, 'remote');
+$absent = $engine->calculate([], $s9to18, true);
+$assert($absent['status'] === 'absent' && $absent['delta_minutes'] === -480, 'absent day is -8h');
+
+$remote = $engine->calculate([], $s9to18, true, 'remote');
 $assert($remote['status'] === 'remote' && $remote['delta_minutes'] === 0, 'remote day is not absent');
 
 $weekend = $engine->calculate([
     ['event_time' => '10:00', 'direction' => 'in'],
     ['event_time' => '14:00', 'direction' => 'out'],
-], $schedule, false);
-$assert($weekend['status'] === 'overtime', 'weekend work is overtime');
+], $s9to18, false);
+$assert($weekend['status'] === 'overtime' && $weekend['worked_minutes'] === 240, 'weekend work is overtime');
+
+echo "ScheduleService\n";
+$assert(Bitrix\Timeclock\ScheduleService::spanMinutes('09:00', '18:00') === 540, 'span 09:00-18:00 is 9h');
+$assert(Bitrix\Timeclock\ScheduleService::spanMinutes('22:00', '06:00') === 480, 'overnight span is supported');
+$legacy = Bitrix\Timeclock\ScheduleService::fromRow([
+    'START_TIME' => '09:00', 'REQUIRED_MINUTES' => 540, 'BREAK_MINUTES' => 60, 'WORK_DAYS' => '1,2,3,4,5',
+]);
+$assert($legacy['end_time'] === '18:00', 'legacy row keeps its end time');
+$assert($legacy['required_minutes'] === 480, 'legacy row becomes an 8h norm');
+$modern = Bitrix\Timeclock\ScheduleService::fromRow([
+    'START_TIME' => '08:00', 'END_TIME' => '17:00', 'REQUIRED_MINUTES' => 480,
+    'BREAK_MINUTES' => 60, 'BREAK_PAID' => 'N', 'WORK_DAYS' => '1,2,3,4,5',
+]);
+$assert($modern['end_time'] === '17:00' && $modern['required_minutes'] === 480, 'modern row is read as saved');
 
 echo "NameMatcher\n";
 $matcher = new Bitrix\Timeclock\NameMatcher;
@@ -122,3 +165,4 @@ if ($sample && is_file($sample)) {
 
 echo $failures === 0 ? "\nALL TESTS PASSED\n" : "\n{$failures} FAILURES\n";
 exit($failures === 0 ? 0 : 1);
+}

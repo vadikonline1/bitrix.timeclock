@@ -376,7 +376,8 @@ $statusClass = static fn (string $status): string => match ($status) {
                             <div class="tcp-formrow">
                                 <label>Ora start<input type="time" name="start_time" value="09:00" required></label>
                                 <label>Ora sfârșit<input type="time" name="end_time" value="18:00" required></label>
-                                <label>Pauză (min, informativ)<input type="number" name="break_minutes" value="60" min="0" max="240"></label>
+                                <label>Pauză (min)<input type="number" name="break_minutes" value="60" min="0" max="240"></label>
+                                <label style="display:flex;gap:6px;align-items:center;">Pauză plătită<input type="checkbox" name="break_paid" value="1"></label>
                             </div>
                             <div class="tcp-formrow">
                                 <label>Valabil de la<input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></label>
@@ -394,7 +395,7 @@ $statusClass = static fn (string $status): string => match ($status) {
                     <div class="tcp-card">
                         <h2>Istoric orare</h2>
                         <?php if ($team['schedules'] === []): ?>
-                            <div class="tcp-empty">Se aplică orarul departamentului sau cel global.</div>
+                            <div class="tcp-empty">Se aplică orarul standard al companiei.</div>
                         <?php else: ?>
                             <table class="tcp-table">
                                 <thead><tr><th>De la</th><th>Până la</th><th>Start</th><th class="num">Necesar</th><th class="num">Pauză</th><th>Zile</th><th></th></tr></thead>

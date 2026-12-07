@@ -15,6 +15,13 @@ use Bitrix\Timeclock\Settings;
 
 Loader::includeModule('bitrix.timeclock');
 
+// Structural upgrade (new schedule columns). No-op once the version is stored.
+try {
+    \Bitrix\Timeclock\Schema::migrate();
+} catch (\Throwable) {
+    // Never block the public page.
+}
+
 // One-time-per-day legacy date repair (dd.mm.yyyy -> Y-m-d).
 try {
     \Bitrix\Timeclock\DateRepair::runOncePerDay();
@@ -155,12 +162,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                     $conn = \Bitrix\Main\Application::getConnection();
                     $sql = $conn->getSqlHelper();
 
-                    $columns = ['EMPLOYEE_ID', 'START_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO', 'CREATED_BY', 'CREATED_AT'];
+                    $columns = ['EMPLOYEE_ID', 'START_TIME', 'END_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'BREAK_PAID', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO', 'CREATED_BY', 'CREATED_AT'];
+                    $startTime = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['start_time'] ?? '09:00'), '09:00');
+                    $endTime = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['end_time'] ?? '18:00'), '18:00');
+                    $breakMinutes = max(0, min(240, (int) ($_POST['break_minutes'] ?? 60)));
+                    $breakPaid = ! empty($_POST['break_paid']);
+                    $norm = max(60, tc_span_minutes($startTime, $endTime) - ($breakPaid ? 0 : $breakMinutes));
                     $values = [
                         (int) $employeeId,
-                        $sql->forSql($startTime = (string) ($_POST['start_time'] ?? '09:00')),
-                        tc_span_minutes($startTime, (string) ($_POST['end_time'] ?? '18:00')),
-                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 0))),
+                        $sql->forSql($startTime),
+                        $sql->forSql($endTime),
+                        $norm,
+                        $breakMinutes,
+                        $breakPaid ? 'Y' : 'N',
                         $sql->forSql(implode(',', $workDays)),
                         $sql->forSql($validFrom),
                         $validTo !== '' ? $sql->forSql($validTo) : null,
@@ -170,6 +184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
 
                     $quoted = array_map(static fn ($value) => $value === null ? 'NULL' : "'".$value."'", $values);
                     $conn->queryExecute('INSERT INTO b_bitrix_timeclock_schedule ('.implode(', ', $columns).') VALUES ('.implode(', ', $quoted).')');
+                    $conn->queryExecute("UPDATE b_bitrix_timeclock_employee SET USE_CUSTOM_SCHEDULE = 'Y' WHERE ID = ".(int) $employeeId);
 
                     try {
                         (new Calculator)->recalculateRange($validFrom, $validTo !== '' ? $validTo : date('Y-m-d', strtotime('+1 year')), [(int) $employeeId]);
@@ -581,7 +596,7 @@ function tc_team_data(string $month): array
     if ($selected) {
         $monthData = tc_employee_month($selectedId, $month);
         $schedules = ScheduleTable::getList([
-            'select' => ['ID', 'EMPLOYEE_ID', 'DEPARTMENT_ID', 'START_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO'],
+            'select' => ['ID', 'EMPLOYEE_ID', 'DEPARTMENT_ID', 'START_TIME', 'END_TIME', 'REQUIRED_MINUTES', 'BREAK_MINUTES', 'BREAK_PAID', 'WORK_DAYS', 'VALID_FROM', 'VALID_TO'],
             'filter' => ['=EMPLOYEE_ID' => $selectedId],
             'order' => ['VALID_FROM' => 'DESC'],
             'limit' => 50,

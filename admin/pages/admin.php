@@ -23,6 +23,13 @@ global $USER;
 
 Loader::includeModule('bitrix.timeclock');
 
+// Structural upgrade (new schedule columns). No-op once the version is stored.
+try {
+    \Bitrix\Timeclock\Schema::migrate();
+} catch (\Throwable) {
+    // Never block the admin page.
+}
+
 // One-time-per-day legacy date repair (dd.mm.yyyy -> Y-m-d). Cheap no-op once clean.
 try {
     \Bitrix\Timeclock\DateRepair::runOncePerDay();
@@ -224,6 +231,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     LocalRedirect($APPLICATION->GetCurPage().'?tab=matching&ok=unlinked&lang='.LANGUAGE_ID);
                     break;
 
+                case 'custom_schedule_toggle':
+                    $targetEmployee = (int) ($_POST['employee_id'] ?? 0);
+                    if ($targetEmployee) {
+                        EmployeeTable::update($targetEmployee, [
+                            'USE_CUSTOM_SCHEDULE' => ! empty($_POST['enable']) ? 'Y' : 'N',
+                        ]);
+                    }
+                    LocalRedirect(
+                        $APPLICATION->GetCurPage().'?tab='.((string) ($_POST['return_tab'] ?? 'matching'))
+                        .'&ok=schedule_flag&lang='.LANGUAGE_ID
+                    );
+                    break;
+
                 case 'match_auto':
                     $matcher = new NameMatcher;
                     $users = array_values(acsm_users());
@@ -272,15 +292,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                         $workDays = [1, 2, 3, 4, 5];
                     }
 
-                    $defaultStart = (string) ($_POST['start_time'] ?? '09:00');
-                    $defaultRequired = isset($_POST['end_time']) && trim((string) $_POST['end_time']) !== ''
-                        ? acsm_span_minutes($defaultStart, (string) $_POST['end_time'], 540)
-                        : acsm_span_minutes($defaultStart, '18:00', 540);
+                    $defaultStart = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['start_time'] ?? '09:00'), '09:00');
+                    $defaultEnd = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['end_time'] ?? '18:00'), '18:00');
+                    $defaultBreak = max(0, min(240, (int) ($_POST['break_minutes'] ?? 60)));
+                    $defaultPaid = ! empty($_POST['break_paid']);
+                    $autoNorm = max(60, acsm_span_minutes($defaultStart, $defaultEnd, 540) - ($defaultPaid ? 0 : $defaultBreak));
+                    $overrideNorm = trim((string) ($_POST['required_minutes'] ?? ''));
 
                     Settings::save([
                         'DEFAULT_START_TIME' => $defaultStart,
-                        'REQUIRED_MINUTES' => $defaultRequired,
-                        'BREAK_MINUTES' => max(0, min(240, (int) ($_POST['break_minutes'] ?? 60))),
+                        'DEFAULT_END_TIME' => $defaultEnd,
+                        'REQUIRED_MINUTES' => $overrideNorm !== '' ? max(60, min(1440, (int) $overrideNorm)) : $autoNorm,
+                        'BREAK_PAID' => $defaultPaid ? 'Y' : 'N',
+                        'BREAK_MINUTES' => $defaultBreak,
                         'TOLERANCE_MINUTES' => max(0, min(120, (int) ($_POST['tolerance_minutes'] ?? 10))),
                         'PAUSE_THRESHOLD_MINUTES' => max(0, min(240, (int) ($_POST['pause_threshold_minutes'] ?? 30))),
                         'WORK_DAYS' => implode(',', $workDays),
@@ -370,17 +394,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
                     $globalConn = Application::getConnection();
                     $globalSql = $globalConn->getSqlHelper();
 
-                    $startTime = (string) ($_POST['start_time'] ?? '09:00');
-                    $requiredMinutes = isset($_POST['end_time']) && trim((string) $_POST['end_time']) !== ''
-                        ? acsm_span_minutes($startTime, (string) $_POST['end_time'], 540)
-                        : acsm_span_minutes($startTime, '18:00', 540);
+                    $startTime = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['start_time'] ?? '09:00'), '09:00');
+                    $endTime = \Bitrix\Timeclock\ScheduleService::normalizeTime((string) ($_POST['end_time'] ?? '18:00'), '18:00');
+                    $breakMinutes = max(0, min(240, (int) ($_POST['break_minutes'] ?? 60)));
+                    $breakPaid = ! empty($_POST['break_paid']);
+                    $span = acsm_span_minutes($startTime, $endTime, 540);
+                    $autoNorm = max(60, $span - ($breakPaid ? 0 : $breakMinutes));
+                    $overrideNorm = trim((string) ($_POST['required_minutes'] ?? ''));
+                    $requiredMinutes = $overrideNorm !== ''
+                        ? max(60, min(1440, (int) $overrideNorm))
+                        : $autoNorm;
 
                     $globalValues = [
                         $employeeId ?: null,
                         $departmentId ?: null,
                         $globalSql->forSql($startTime),
+                        $globalSql->forSql($endTime),
                         $requiredMinutes,
-                        max(0, min(240, (int) ($_POST['break_minutes'] ?? 0))),
+                        $breakMinutes,
+                        $breakPaid ? 'Y' : 'N',
                         $globalSql->forSql(implode(',', $workDays)),
                         $globalSql->forSql($validFrom),
                         $validTo !== '' ? $globalSql->forSql($validTo) : null,
@@ -390,8 +422,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['acsm_action']) || $i
 
                     $globalQuoted = array_map(static fn ($value) => $value === null ? 'NULL' : "'".$value."'", $globalValues);
                     $globalConn->queryExecute(
-                        'INSERT INTO b_bitrix_timeclock_schedule (EMPLOYEE_ID, DEPARTMENT_ID, START_TIME, REQUIRED_MINUTES, BREAK_MINUTES, WORK_DAYS, VALID_FROM, VALID_TO, CREATED_BY, CREATED_AT) VALUES ('
+                        'INSERT INTO b_bitrix_timeclock_schedule (EMPLOYEE_ID, DEPARTMENT_ID, START_TIME, END_TIME, REQUIRED_MINUTES, BREAK_MINUTES, BREAK_PAID, WORK_DAYS, VALID_FROM, VALID_TO, CREATED_BY, CREATED_AT) VALUES ('
                         .implode(', ', $globalQuoted).')'
+                    );
+                    // Saving a personal schedule activates it for that employee.
+                    $globalConn->queryExecute(
+                        "UPDATE b_bitrix_timeclock_employee SET USE_CUSTOM_SCHEDULE = 'Y' WHERE ID = ".(int) $employeeId
                     );
 
 try {
@@ -421,6 +457,7 @@ try {
                     break;
 
                 case 'recalculate':
+                    Settings::save(['NEEDS_RECALC' => 'N']);
                     \Bitrix\Timeclock\DateRepair::run();
                     // Explicit global rebuild: drop phantom future sessions only.
                     $connection->queryExecute(
@@ -522,6 +559,14 @@ if ($error !== '') {
 }
 if ($notice !== '') {
     CAdminMessage::ShowMessage(['MESSAGE' => $notice, 'TYPE' => 'OK']);
+}
+if (Settings::get('NEEDS_RECALC', 'N') === 'Y') {
+    CAdminMessage::ShowMessage([
+        'MESSAGE' => 'Formula de calcul a fost actualizată (program, pauză, normă). '
+            .'Pontajul existent păstrează cifrele vechi până la recalculare: '
+            .'Setări → „Recalculează tot pontajul”.',
+        'TYPE' => 'ERROR',
+    ]);
 }
 ?>
 <style><?= $acsmAdminCss ?></style>
@@ -639,9 +684,10 @@ if ($notice !== '') {
             <table class="acsm-table">
                 <tr><td>Intrare</td><td><b>inside / in</b></td></tr>
                 <tr><td>Ieșire</td><td><b>outside / out</b></td></tr>
-                <tr><td>Zi de lucru</td><td><b>prima intrare – ultima ieșire</b></td></tr>
-                <tr><td>Pauze</td><td><b>informative, nu se scad</b></td></tr>
-                <tr><td>Necesar / zi</td><td><b>ora sfârșit − ora start</b> (pauza nu se adaugă)</td></tr>
+                <tr><td>Prezență</td><td><b>prima intrare – ultima ieșire</b>, limitată la ora de start a programului</td></tr>
+                <tr><td>Pauze</td><td><b>se scad o singură dată</b>: pauzele reale &gt; prag, altfel pauza planificată (dacă nu e plătită)</td></tr>
+                <tr><td>Necesar / zi</td><td><b>ore obligatorii</b> = program − pauză neplătită (implicit 8h pentru 09:00–18:00)</td></tr>
+                <tr><td>Sold</td><td><b>timp efectiv − necesar</b>; statusul urmează soldul</td></tr>
                 <tr><td>Orare</td><td><b>individuale pe angajat → global</b> (fără orare pe departament)</td></tr>
             </table>
         </div>
@@ -758,13 +804,25 @@ if ($notice !== '') {
     <div class="acsm-card">
         <h2>Asociați (<?= count($matchedEmployees) ?>)</h2>
         <table class="acsm-table">
-            <thead><tr><th>Nume ACS</th><th>Utilizator portal</th><th>Departament ACS</th><th></th></tr></thead>
+            <thead><tr><th>Nume ACS</th><th>Utilizator portal</th><th>Departament ACS</th><th>Program</th><th></th></tr></thead>
             <tbody>
             <?php foreach ($matchedEmployees as $employee): ?>
                 <tr>
                     <td><?= acsm_h($employee['CARD_HOLDER_NAME']) ?></td>
                     <td><?= acsm_h($users[(int) $employee['BITRIX_USER_ID']]['NAME'] ?? ('#'.(int) $employee['BITRIX_USER_ID'])) ?></td>
                     <td><?= acsm_h((string) $employee['ACS_DEPARTMENT']) ?></td>
+                    <td>
+                        <form method="post" style="display:inline;">
+                            <?= bitrix_sessid_post() ?>
+                            <input type="hidden" name="acsm_action" value="custom_schedule_toggle">
+                            <input type="hidden" name="employee_id" value="<?= (int) $employee['ID'] ?>">
+                            <input type="hidden" name="return_tab" value="matching">
+                            <input type="hidden" name="enable" value="<?= ((string) ($employee['USE_CUSTOM_SCHEDULE'] ?? 'N')) === 'Y' ? '0' : '1' ?>">
+                            <button class="acsm-btn sm <?= ((string) ($employee['USE_CUSTOM_SCHEDULE'] ?? 'N')) === 'Y' ? 'primary' : '' ?>" type="submit">
+                                <?= ((string) ($employee['USE_CUSTOM_SCHEDULE'] ?? 'N')) === 'Y' ? 'Personalizat' : 'Standard' ?>
+                            </button>
+                        </form>
+                    </td>
                     <td>
                         <form method="post" onsubmit="return confirm('Eliminați asocierea?')">
                             <?= bitrix_sessid_post() ?>
@@ -776,7 +834,7 @@ if ($notice !== '') {
                 </tr>
             <?php endforeach; ?>
             <?php if ($matchedEmployees === []): ?>
-                <tr><td colspan="4" class="acsm-empty">Nu există asocieri.</td></tr>
+                <tr><td colspan="5" class="acsm-empty">Nu există asocieri.</td></tr>
             <?php endif; ?>
             </tbody>
         </table>
@@ -865,8 +923,10 @@ if ($notice !== '') {
                     </select>
                 </div>
                 <div class="field"><label>Ora start</label><input type="time" name="start_time" value="<?= acsm_h(Settings::startTime()) ?>" required></div>
-                <div class="field"><label>Ora sfârșit</label><input type="time" name="end_time" value="18:00" required></div>
-                <div class="field"><label>Pauză (min, informativ)</label><input type="number" name="break_minutes" value="<?= (int) Settings::breakMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Ora sfârșit</label><input type="time" name="end_time" value="<?= acsm_h(Settings::endTime()) ?>" required></div>
+                <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= (int) Settings::breakMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Pauză plătită</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="break_paid" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>> da</label></div>
+                <div class="field"><label>Ore obligatorii (min)</label><input type="number" name="required_minutes" placeholder="auto: sfârșit − start − pauză" min="60" max="1440"></div>
                 <div class="field"><label>Valabil de la</label><input type="date" name="valid_from" value="<?= date('Y-m-d') ?>" required></div>
                 <div class="field"><label>Valabil până la</label><input type="date" name="valid_to"></div>
             </div>
@@ -882,20 +942,21 @@ if ($notice !== '') {
     <div class="acsm-card">
         <h2>Orare existente</h2>
         <table class="acsm-table">
-            <thead><tr><th>Angajat</th><th>Start</th><th class="num">Necesar</th><th class="num">Pauză</th><th>Zile</th><th>Valabil</th></tr></thead>
+            <thead><tr><th>Angajat</th><th>Start</th><th>Sfârșit</th><th class="num">Necesar</th><th class="num">Pauză</th><th>Zile</th><th>Valabil</th></tr></thead>
             <tbody>
             <?php foreach ($schedules as $schedule): ?>
                 <tr>
                     <td><?= acsm_h($employeeNames[(int) $schedule['EMPLOYEE_ID']] ?? ('#'.(int) $schedule['EMPLOYEE_ID'])) ?></td>
                     <td><?= acsm_h((string) $schedule['START_TIME']) ?></td>
+                    <td><?= acsm_h((string) ($schedule['END_TIME'] ?? BitrixTimeclockScheduleService::addMinutes((string) $schedule['START_TIME'], (int) $schedule['REQUIRED_MINUTES']))) ?></td>
                     <td class="num"><?= acsm_fmt((int) $schedule['REQUIRED_MINUTES']) ?></td>
-                    <td class="num"><?= (int) $schedule['BREAK_MINUTES'] ?>m</td>
+                    <td class="num"><?= (int) $schedule['BREAK_MINUTES'] ?>m<?= ((string) ($schedule['BREAK_PAID'] ?? 'N')) === 'Y' ? ' (plătită)' : '' ?></td>
                     <td><?= acsm_h((string) $schedule['WORK_DAYS']) ?></td>
                     <td><?= acsm_h((string) $schedule['VALID_FROM']) ?> – <?= acsm_h((string) $schedule['VALID_TO']) ?: 'nedeterminat' ?></td>
                 </tr>
             <?php endforeach; ?>
             <?php if ($schedules === []): ?>
-                <tr><td colspan="6" class="acsm-empty">Nu există orare. Se aplică setările globale.</td></tr>
+                <tr><td colspan="7" class="acsm-empty">Nu există orare. Se aplică setările globale.</td></tr>
             <?php endif; ?>
             </tbody>
         </table>
@@ -904,8 +965,7 @@ if ($notice !== '') {
 <?php elseif ($tab === 'settings'): ?>
     <?php
     $workDays = Settings::workDays();
-    $defaultEndTotal = (new \Bitrix\Timeclock\CalculationEngine)->toMinutes(Settings::startTime()) + Settings::requiredMinutes();
-    $defaultEndTime = sprintf('%02d:%02d', intdiv($defaultEndTotal, 60) % 24, $defaultEndTotal % 60);
+    $defaultEndTime = Settings::endTime();
     $dayNames = [1 => 'Luni', 2 => 'Marți', 3 => 'Miercuri', 4 => 'Joi', 5 => 'Vineri', 6 => 'Sâmbătă', 7 => 'Duminică']; ?>
     <div class="acsm-card">
         <h2>Parametrii globali de calcul</h2>
@@ -954,7 +1014,9 @@ if ($notice !== '') {
             <div class="row">
                 <div class="field"><label>Ora implicită de start</label><input type="time" name="start_time" value="<?= acsm_h(Settings::startTime()) ?>" required></div>
                 <div class="field"><label>Ora implicită de sfârșit</label><input type="time" name="end_time" value="<?= acsm_h($defaultEndTime) ?>" required></div>
-                <div class="field"><label>Pauză (min, informativ)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Pauză (min)</label><input type="number" name="break_minutes" value="<?= Settings::breakMinutes() ?>" min="0" max="240"></div>
+                <div class="field"><label>Pauză plătită</label><label style="font-weight:400;display:flex;gap:6px;align-items:center;margin-top:8px;"><input type="checkbox" name="break_paid" value="1" <?= Settings::breakPaid() ? 'checked' : '' ?>> da</label></div>
+                <div class="field"><label>Ore obligatorii (min)</label><input type="number" name="required_minutes" value="" placeholder="auto: <?= Settings::requiredMinutes() ?> (sfârșit − start − pauză)" min="60" max="1440"></div>
                 <div class="field"><label>Toleranță (min)</label><input type="number" name="tolerance_minutes" value="<?= Settings::toleranceMinutes() ?>" min="0" max="120"></div>
                 <div class="field"><label>Prag pauză lungă (min)</label><input type="number" name="pause_threshold_minutes" value="<?= Settings::pauseThresholdMinutes() ?>" min="0" max="240"></div>
             </div>
