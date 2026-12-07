@@ -62,7 +62,7 @@ class LateNotifier
 
         foreach ($rows as $row) {
             $employee = EmployeeTable::getList([
-                'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID'],
+                'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID', 'ACS_DEPARTMENT'],
                 'filter' => ['=ID' => (int) $row['EMPLOYEE_ID']],
                 'limit' => 1,
             ])->fetch();
@@ -73,7 +73,7 @@ class LateNotifier
             }
 
             $employeeUserId = (int) ($employee['BITRIX_USER_ID'] ?? 0);
-            $managers = self::managerUserIds((int) ($employee['DEPARTMENT_ID'] ?? 0));
+            $managers = self::managerUserIdsFor($employee);
 
             $late = self::lateMinutes((string) $row['FIRST_IN']);
             $message = 'Întârziere: '.$employee['CARD_HOLDER_NAME']
@@ -185,8 +185,11 @@ class LateNotifier
             .' pentru '.self::formatDate((string) ($entry['REMOTE_DATE'] ?? ''))
             .'. Așteaptă confirmarea managerului.';
 
-        foreach (self::managerUserIds((int) ($employee['DEPARTMENT_ID'] ?? 0)) as $managerId) {
-            self::notifyUser($managerId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE|'.(int) ($entry['ID'] ?? 0));
+        $managers = self::managerUserIdsFor($employee);
+        self::log('remote', (int) ($entry['EMPLOYEE_ID'] ?? 0), 'managers='.implode(',', $managers));
+
+        foreach ($managers as $managerId) {
+            self::notifyUser($managerId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE|'.(int) ($entry['ID'] ?? 0).'|'.$managerId);
         }
     }
 
@@ -260,7 +263,7 @@ class LateNotifier
         }
 
         $row = EmployeeTable::getList([
-            'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID'],
+            'select' => ['ID', 'BITRIX_USER_ID', 'CARD_HOLDER_NAME', 'DEPARTMENT_ID', 'ACS_DEPARTMENT'],
             'filter' => ['=ID' => $employeeId],
             'limit' => 1,
         ])->fetch();
@@ -281,28 +284,82 @@ class LateNotifier
     }
 
     /**
-     * Managers of the employee's department chain: the department head and the
-     * heads of all parent departments.
+     * Managers to notify for an employee: heads of the Bitrix department chain
+     * (from the portal user's own departments), then the ACS department, and
+     * as a last resort the module's settings group, so a supervisor never
+     * silently misses a declaration because the ACS department name differs
+     * from the intranet one.
      *
+     * @param  array<string,mixed>  $employee
      * @return array<int>
      */
-    private static function managerUserIds(int $departmentId): array
+    private static function managerUserIdsFor(array $employee): array
     {
-        if ($departmentId <= 0) {
-            return [];
+        $departmentIds = [];
+
+        if ((int) ($employee['DEPARTMENT_ID'] ?? 0) > 0) {
+            $departmentIds[] = (int) $employee['DEPARTMENT_ID'];
         }
 
+        $userId = (int) ($employee['BITRIX_USER_ID'] ?? 0);
+        if ($userId > 0) {
+            try {
+                if (Loader::includeModule('intranet') && class_exists('\CIntranetUtils')) {
+                    foreach ((array) \CIntranetUtils::GetUserDepartments($userId) as $departmentId) {
+                        $departmentIds[] = (int) $departmentId;
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $managerIds = self::headsOf($departmentIds);
+
+        if ($managerIds === [] && trim((string) ($employee['ACS_DEPARTMENT'] ?? '')) !== '') {
+            try {
+                $connection = Application::getConnection();
+                $value = $connection->queryScalar(
+                    'SELECT ID FROM b_intranet_department WHERE UPPER(NAME) = UPPER(\''
+                    .$connection->getSqlHelper()->forSql(trim((string) $employee['ACS_DEPARTMENT'])).'\') LIMIT 1'
+                );
+                if ($value) {
+                    $managerIds = self::headsOf([(int) $value]);
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($managerIds === []) {
+            $managerIds = self::settingsGroupUsers();
+            self::log('remote-fallback', $userId, 'settings group users='.implode(',', $managerIds));
+        }
+
+        return $managerIds;
+    }
+
+    /**
+     * Department heads, walking up the parent chain.
+     *
+     * @param  array<int>  $departmentIds
+     * @return array<int>
+     */
+    private static function headsOf(array $departmentIds): array
+    {
         $managerIds = [];
+        $connection = Application::getConnection();
 
-        try {
-            $connection = Application::getConnection();
-
+        foreach (array_values(array_unique(array_filter($departmentIds))) as $departmentId) {
             $guard = 0;
-            $current = $departmentId;
+            $current = (int) $departmentId;
+
             while ($current > 0 && $guard++ < 10) {
-                $row = $connection->query(
-                    'SELECT PARENT_SECTION_ID, UF_HEAD FROM b_intranet_department WHERE ID = '.(int) $current
-                )->fetch();
+                try {
+                    $row = $connection->query(
+                        'SELECT PARENT_SECTION_ID, UF_HEAD FROM b_intranet_department WHERE ID = '.(int) $current
+                    )->fetch();
+                } catch (\Throwable) {
+                    break;
+                }
 
                 if (! $row) {
                     break;
@@ -315,10 +372,44 @@ class LateNotifier
 
                 $current = (int) ($row['PARENT_SECTION_ID'] ?? 0);
             }
-        } catch (\Throwable) {
         }
 
         return array_values(array_unique($managerIds));
+    }
+
+    /**
+     * @return array<int>
+     */
+    private static function settingsGroupUsers(): array
+    {
+        $groupIds = [];
+        $accountGroup = Settings::adminGroupId();
+        if ($accountGroup > 0) {
+            $groupIds[] = $accountGroup;
+        }
+
+        try {
+            foreach (PermissionTable::getList(['select' => ['GROUP_ID']])->fetchAll() as $row) {
+                $groupIds[] = (int) $row['GROUP_ID'];
+            }
+        } catch (\Throwable) {
+        }
+
+        $groupIds = array_values(array_unique(array_filter($groupIds)));
+        if ($groupIds === []) {
+            return [];
+        }
+
+        try {
+            $connection = Application::getConnection();
+            $rows = $connection->query(
+                'SELECT DISTINCT USER_ID FROM b_user_group WHERE GROUP_ID IN ('.implode(',', $groupIds).')'
+            )->fetchAll();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_values(array_unique(array_map(static fn ($row) => (int) $row['USER_ID'], $rows ?: [])));
     }
 
     private static function lateMinutes(string $firstIn): int
