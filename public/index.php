@@ -39,6 +39,45 @@ if (! $USER->IsAuthorized()) {
 $messages = [];
 $errors = [];
 
+// One-click approve/reject from the IM notification (signed link).
+if (isset($_GET['tcp_rt'], $_GET['id'], $_GET['uid'], $_GET['sig'])) {
+    $rtDecision = (string) $_GET['tcp_rt'];
+    $rtId = (int) $_GET['id'];
+    $rtUid = (int) $_GET['uid'];
+    $rtValid = in_array($rtDecision, ['approved', 'rejected'], true) && $rtUid === Permissions::userId();
+
+    if ($rtValid) {
+        try {
+            $rtSigner = new \Bitrix\Main\Security\Sign\Signer;
+            $rtValid = $rtSigner->unsign((string) $_GET['sig']) === $rtDecision.'|'.$rtId.'|'.$rtUid;
+        } catch (\Throwable) {
+            $rtValid = false;
+        }
+    }
+
+    if (! $rtValid) {
+        $errors[] = 'Link de decizie invalid sau expirat. Deschide declarația din pagina de pontaj.';
+    } else {
+        $rtEntry = tc_remote_entry($rtId);
+        if (! $rtEntry || $rtEntry['STATUS'] !== 'pending') {
+            $errors[] = 'Declarația nu mai este în așteptare.';
+        } elseif (! Permissions::canEditEmployee((int) $rtEntry['EMPLOYEE_ID'])) {
+            $errors[] = 'Nu aveți dreptul să decideți această declarație.';
+        } else {
+            $rtConn = \Bitrix\Main\Application::getConnection();
+            $rtConn->queryExecute(
+                'UPDATE b_bitrix_timeclock_remote SET STATUS = \''.$rtConn->getSqlHelper()->forSql($rtDecision).'\', APPROVED_BY = '.Permissions::userId().', DECIDED_AT = \''.date('Y-m-d H:i:s').'\' WHERE ID = '.$rtId
+            );
+            (new Calculator)->recalculateRange((string) $rtEntry['REMOTE_DATE'], (string) $rtEntry['REMOTE_DATE'], [(int) $rtEntry['EMPLOYEE_ID']]);
+            try {
+                \Bitrix\Timeclock\LateNotifier::remoteDecision($rtEntry, $rtDecision);
+            } catch (\Throwable) {
+            }
+            $messages[] = $rtDecision === 'approved' ? 'Declarația a fost aprobată.' : 'Declarația a fost respinsă.';
+        }
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
     if (! check_bitrix_sessid()) {
         $errors[] = 'Sesiunea a expirat. Reîncărcați pagina.';

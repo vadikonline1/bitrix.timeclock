@@ -180,16 +180,30 @@ class LateNotifier
             return;
         }
 
+        $entryId = (int) ($entry['ID'] ?? 0);
+
         $message = 'Declarație '.self::remoteType((string) ($entry['TYPE'] ?? ''))
             .': '.$employee['CARD_HOLDER_NAME']
             .' pentru '.self::formatDate((string) ($entry['REMOTE_DATE'] ?? ''))
             .'. Așteaptă confirmarea managerului.';
 
+        // One-click decision straight from the notification: the link carries a
+        // signed action bound to this manager and this declaration.
+        $line = [];
+        foreach (self::managerUserIdsFor($employee) as $managerId) {
+            $approve = self::decisionUrl($entryId, $managerId, 'approved');
+            $reject = self::decisionUrl($entryId, $managerId, 'rejected');
+            if ($approve !== '' && $reject !== '') {
+                $line[$managerId] = '[URL='.$approve.']Aprobă[/URL] · [URL='.$reject.']Respinge[/URL]';
+            }
+        }
+
         $managers = self::managerUserIdsFor($employee);
         self::log('remote', (int) ($entry['EMPLOYEE_ID'] ?? 0), 'managers='.implode(',', $managers));
 
         foreach ($managers as $managerId) {
-            self::notifyUser($managerId, 'Declarație remote', $message, 'TIMECLOCK|REMOTE|'.(int) ($entry['ID'] ?? 0).'|'.$managerId);
+            $text = $message.(isset($line[$managerId]) ? "\n".$line[$managerId] : '');
+            self::notifyUser($managerId, 'Declarație remote', $text, 'TIMECLOCK|REMOTE|'.$entryId.'|'.$managerId);
         }
     }
 
@@ -267,6 +281,45 @@ class LateNotifier
         }
 
         return ['ok' => true, 'report' => implode("\n", $lines)];
+    }
+
+    /**
+     * Signed decision link (works from IM/mobile without extra steps).
+     */
+    public static function decisionUrl(int $entryId, int $userId, string $decision): string
+    {
+        if ($entryId <= 0 || $userId <= 0 || ! in_array($decision, ['approved', 'rejected'], true)) {
+            return '';
+        }
+
+        $base = self::baseUrl();
+        if ($base === '') {
+            return '';
+        }
+
+        try {
+            $signer = new \Bitrix\Main\Security\Sign\Signer;
+            $signature = $signer->sign($decision.'|'.$entryId.'|'.$userId);
+        } catch (\Throwable) {
+            return '';
+        }
+
+        return $base.'/timeclock/index.php?tcp_rt='.$decision.'&id='.$entryId.'&uid='.$userId.'&sig='.urlencode($signature);
+    }
+
+    private static function baseUrl(): string
+    {
+        try {
+            $server = Application::getInstance()->getContext()->getServer();
+            $host = (string) $server->getHttpHost();
+            if ($host === '') {
+                return '';
+            }
+
+            return ($server->isHttps() ? 'https' : 'http').'://'.$host;
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     public static function lastLog(): string
