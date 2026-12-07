@@ -196,7 +196,7 @@ $statusClass = static fn (string $status): string => match ($status) {
                         <thead><tr><th>Data</th><th>Tip</th><th>Client / comentariu</th><th>Status</th><th>Acțiuni</th></tr></thead>
                         <tbody>
                         <?php foreach ($allRemotes as $entry): ?>
-                            <?php $editable = in_array($entry['STATUS'], ['pending', 'rejected'], true); ?>
+                            <?php $editable = $entry['STATUS'] === 'pending'; ?>
                             <tr>
                                 <td><?= htmlspecialchars(date('d.m.Y', strtotime(ReportService::normalizeDate((string) $entry['REMOTE_DATE'])))) ?></td>
                                 <td><?= $entry['TYPE'] === 'remote' ? 'Remote' : 'Deplasare client' ?></td>

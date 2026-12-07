@@ -121,7 +121,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ! empty($_POST['tcp_action'])) {
                         throw new RuntimeException('Data este în afara intervalului permis.');
                     }
 
-                                        $conn = \Bitrix\Main\Application::getConnection();
+                    $conn = \Bitrix\Main\Application::getConnection();
+                    $dupSql = $conn->getSqlHelper();
+                    $duplicate = $conn->queryScalar(
+                        'SELECT ID FROM b_bitrix_timeclock_remote WHERE EMPLOYEE_ID = '.(int) $employee['ID']
+                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."' LIMIT 1"
+                    );
+                    if ($duplicate) {
+                        throw new RuntimeException('Există deja o declarație pentru această zi. Una singură pe zi este permisă.');
+                    }
                     $sql = $conn->getSqlHelper();
                     $clientName = trim((string) ($_POST['client_name'] ?? ''));
                     $comment = trim((string) ($_POST['comment'] ?? ''));
@@ -164,8 +172,8 @@ $newId = (int) $conn->getInsertedId();
                     if (! $entry || ! $employee || (int) $entry['EMPLOYEE_ID'] !== (int) $employee['ID']) {
                         throw new RuntimeException('Declarația nu a fost găsită.');
                     }
-                    if (! in_array($entry['STATUS'], ['pending', 'rejected'], true)) {
-                        throw new RuntimeException('O declarație aprobată nu poate fi ștearsă.');
+                    if ($entry['STATUS'] !== 'pending') {
+                        throw new RuntimeException('Doar declarațiile în așteptare pot fi șterse.');
                     }
 
                     \Bitrix\Main\Application::getConnection()->queryExecute('DELETE FROM b_bitrix_timeclock_remote WHERE ID = '.(int) $entry['ID']);
@@ -180,8 +188,8 @@ $newId = (int) $conn->getInsertedId();
                     if (! $entry || ! $employee || (int) $entry['EMPLOYEE_ID'] !== (int) $employee['ID']) {
                         throw new RuntimeException('Declarația nu a fost găsită.');
                     }
-                    if ($entry['STATUS'] === 'approved') {
-                        throw new RuntimeException('O declarație aprobată nu mai poate fi modificată.');
+                    if ($entry['STATUS'] !== 'pending') {
+                        throw new RuntimeException('Doar declarațiile în așteptare pot fi modificate.');
                     }
 
                     $date = (string) ($_POST['date'] ?? '');
@@ -197,6 +205,14 @@ $newId = (int) $conn->getInsertedId();
                     $comment = trim((string) ($_POST['comment'] ?? ''));
 
                     $updateConn = \Bitrix\Main\Application::getConnection();
+                    $dupSql = $updateConn->getSqlHelper();
+                    $duplicate = $updateConn->queryScalar(
+                        'SELECT ID FROM b_bitrix_timeclock_remote WHERE EMPLOYEE_ID = '.(int) $entry['EMPLOYEE_ID']
+                        ." AND REMOTE_DATE = '".$dupSql->forSql($date)."' AND ID <> ".(int) $entry['ID'].' LIMIT 1'
+                    );
+                    if ($duplicate) {
+                        throw new RuntimeException('Există deja o declarație pentru această zi. Una singură pe zi este permisă.');
+                    }
                     $updateSql = $updateConn->getSqlHelper();
                     $updateConn->queryExecute(
                         'UPDATE b_bitrix_timeclock_remote SET'
